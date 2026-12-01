@@ -16,6 +16,13 @@ describe("ADMIN_ACTIONS", () => {
     ["audit.read", "admin"],
     ["events.winners.edit", "moderator"],
     ["events.winners.delete", "admin"],
+    ["events.read", "moderator"],
+    ["events.create", "moderator"],
+    ["events.update", "moderator"],
+    ["events.registrations.read", "moderator"],
+    ["events.emails.send", "admin"],
+    ["events.cancel", "admin"],
+    ["events.delete", "admin"],
     ["ambassador.application.accept", "moderator"],
   ] as const)("pins %s to %s", (action, role) => {
     expect(ADMIN_ACTIONS[action]).toBe(role);

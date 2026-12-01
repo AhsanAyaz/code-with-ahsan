@@ -321,6 +321,18 @@ service cloud.firestore {
       }
     }
 
+    // ─── Community Events & Webinars (Admin SDK only) ────────────────────────
+    // Contains private fields (meetLink, googleCalendarEventId, hostCalendarEmail)
+    // and PII/tokens (email, rsvpToken, joinToken). All reads/writes go through
+    // Next.js server routes using Firebase Admin SDK.
+    match /community_events/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /event_registrations/{registrationId} {
+      allow read, write: if false;
+    }
+
     // ─── Raffle Entries (public write, no read) ────────────────────────────
     // Anyone can submit an entry; reads are server-only (Admin SDK bypasses rules).
     match /raffle-entries/{entryId} {

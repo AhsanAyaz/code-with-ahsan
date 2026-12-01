@@ -32,6 +32,15 @@ service firebase.storage {
       allow read: if true;
     }
 
+    // ─── Community Events: banners & post-event screenshots ───
+    // Path: community-events/{eventId}/{fileName}
+    // Writer: server-minted v4 signed upload URLs only (bypasses Storage rules).
+    // Reader: public — banners and recap galleries are shown on /events.
+    match /community-events/{eventId}/{fileName} {
+      allow read: if true;
+      allow write: if false;
+    }
+
     // Deny everything else by default (default-deny policy).
     match /{allPaths=**} {
       allow read, write: if false;
