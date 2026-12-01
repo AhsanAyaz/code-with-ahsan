@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { formatInTimeZone } from "date-fns-tz";
-import { isValidIanaTimezone } from "@/types/communityEvents";
+import { isValidIanaTimezone } from "@/lib/events/timezone";
 
 interface EventLocalTimeProps {
   startAt: string;

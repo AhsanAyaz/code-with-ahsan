@@ -290,4 +290,54 @@ describe("event email templates", () => {
       expect(sendEmailBatch).not.toHaveBeenCalled();
     });
   });
+
+  describe("site URL fallback & subject header sanitization", () => {
+    it("defaults NEXT_PUBLIC_SITE_URL to https://www.codewithahsan.dev when unset or empty and strips trailing slashes", async () => {
+      vi.mocked(sendEmailBatch).mockResolvedValue([{ to: "alice@example.com", ok: true }]);
+      const event = makeEvent();
+      const reg = makeRegistration();
+
+      delete process.env.NEXT_PUBLIC_SITE_URL;
+      await sendEventReminder24hBatch(event, [reg]);
+      expect(vi.mocked(sendEmailBatch).mock.calls[0][0][0].html).toContain(
+        "https://www.codewithahsan.dev/events/ai-agents-webinar/join?t=join_tok_1"
+      );
+
+      vi.clearAllMocks();
+      process.env.NEXT_PUBLIC_SITE_URL = "   ";
+      await sendEventReminder24hBatch(event, [reg]);
+      expect(vi.mocked(sendEmailBatch).mock.calls[0][0][0].html).toContain(
+        "https://www.codewithahsan.dev/events/ai-agents-webinar/join?t=join_tok_1"
+      );
+
+      vi.clearAllMocks();
+      process.env.NEXT_PUBLIC_SITE_URL = "https://www.codewithahsan.dev///";
+      await sendEventReminder24hBatch(event, [reg]);
+      expect(vi.mocked(sendEmailBatch).mock.calls[0][0][0].html).toContain(
+        "https://www.codewithahsan.dev/events/ai-agents-webinar/join?t=join_tok_1"
+      );
+    });
+
+    it("strips CR/LF characters from event.title in all outgoing email subjects", async () => {
+      vi.mocked(sendEmail).mockResolvedValue(true);
+      vi.mocked(sendEmailBatch).mockResolvedValue([{ to: "alice@example.com", ok: true }]);
+      const event = makeEvent({ title: "AI Agents\r\nBcc: attacker@evil.com\nLive" });
+      const reg = makeRegistration();
+
+      await sendEventConfirmationEmail(event, reg);
+      const confirmSubject = vi.mocked(sendEmail).mock.calls[0][1];
+      expect(confirmSubject).not.toMatch(/[\r\n]/);
+
+      await sendEventReminder24hBatch(event, [reg]);
+      await sendEventReminder1hBatch(event, [reg]);
+      await sendEventFeedbackBatch(event, [reg]);
+      await sendEventRecapBatch(event, [reg]);
+      await sendEventCancellationBatch(event, [reg]);
+
+      for (const call of vi.mocked(sendEmailBatch).mock.calls) {
+        const subject = call[0][0].subject;
+        expect(subject).not.toMatch(/[\r\n]/);
+      }
+    });
+  });
 });

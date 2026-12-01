@@ -357,6 +357,7 @@ vi.mock("@/lib/events/reminders", () => ({
 }));
 
 import { actAs, logAdminActionMock } from "@/lib/adminAccess/testing";
+import { isEventStoragePath } from "../shared";
 import { GET as listEventsGET, POST as createEventPOST } from "../route";
 import {
   GET as getEventGET,
@@ -608,6 +609,12 @@ describe("GET, PATCH, DELETE /api/admin/events/[eventId]", () => {
       eventParams("missing")
     );
     expect(missRes.status).toBe(404);
+
+    const slashIdRes = await getEventGET(
+      makeRequest("http://localhost/api/admin/events/ev-1/nested", "GET"),
+      eventParams("ev-1/nested")
+    );
+    expect(slashIdRes.status).toBe(404);
   });
 
   it("PATCH moving startAt forward by >60 minutes on a published event clears h24At/h1At on event and registrations", async () => {
@@ -747,6 +754,71 @@ describe("GET, PATCH, DELETE /api/admin/events/[eventId]", () => {
     expect(json.error).toContain("/cancel");
     expect(state.writes.updateCount).toBe(0);
     expect(logAdminActionMock).not.toHaveBeenCalled();
+  });
+
+  it("PATCH changing slug batch-updates eventSlug on existing registrations for that event", async () => {
+    seedEvent("ev-rename", { slug: "old-slug" });
+    seedRegistration("reg-rename-1", "ev-rename", { eventSlug: "old-slug" });
+    seedRegistration("reg-rename-2", "ev-rename", { eventSlug: "old-slug" });
+    seedRegistration("reg-unrelated", "other-ev", { eventSlug: "other-slug" });
+
+    const res = await patchEventPATCH(
+      makeRequest("http://localhost/api/admin/events/ev-rename", "PATCH", {
+        slug: "new-slug",
+      }),
+      eventParams("ev-rename")
+    );
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.event.slug).toBe("new-slug");
+    expect((state.registrations.get("reg-rename-1") as { eventSlug: string }).eventSlug).toBe(
+      "new-slug"
+    );
+    expect((state.registrations.get("reg-rename-2") as { eventSlug: string }).eventSlug).toBe(
+      "new-slug"
+    );
+    expect((state.registrations.get("reg-unrelated") as { eventSlug: string }).eventSlug).toBe(
+      "other-slug"
+    );
+    expect(state.writes.batchCommits).toBe(1);
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/events");
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/events/new-slug");
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/events/old-slug");
+  });
+
+  it("PATCH with syncCalendar: true passes hostCalendarEmail and surfaces calendarSynced boolean", async () => {
+    seedEvent("ev-cal", {
+      googleCalendarEventId: "cal-123",
+      hostCalendarEmail: "host@example.com",
+    });
+
+    mockUpdateWebinarCalendarEvent.mockResolvedValueOnce(true);
+    const okRes = await patchEventPATCH(
+      makeRequest("http://localhost/api/admin/events/ev-cal", "PATCH", {
+        title: "Synced Title",
+        syncCalendar: true,
+      }),
+      eventParams("ev-cal")
+    );
+    expect(okRes.status).toBe(200);
+    expect((await okRes.json()).calendarSynced).toBe(true);
+    expect(mockUpdateWebinarCalendarEvent).toHaveBeenCalledWith(
+      "cal-123",
+      expect.objectContaining({ title: "Synced Title" }),
+      "host@example.com"
+    );
+
+    mockUpdateWebinarCalendarEvent.mockResolvedValueOnce(false);
+    const failRes = await patchEventPATCH(
+      makeRequest("http://localhost/api/admin/events/ev-cal", "PATCH", {
+        title: "Failed Sync Title",
+        syncCalendar: true,
+      }),
+      eventParams("ev-cal")
+    );
+    expect(failRes.status).toBe(200);
+    expect((await failRes.json()).calendarSynced).toBe(false);
   });
 
   it("DELETE cascades registrations, Storage files, and Calendar deletion, and enforces admin role", async () => {
@@ -999,6 +1071,22 @@ describe("Media signed upload URL & finalization routes", () => {
       eventParams("ev-media")
     );
     expect(crossEventRes.status).toBe(400);
+
+    const nestedPathRes = await finalizeMediaPOST(
+      makeRequest("http://localhost/api/admin/events/ev-media/media", "POST", {
+        kind: "banner",
+        storagePath: "community-events/ev-media/nested/banner-1.png",
+      }),
+      eventParams("ev-media")
+    );
+    expect(nestedPathRes.status).toBe(400);
+    expect(isEventStoragePath("ev-media", "community-events/ev-media/banner-1.png")).toBe(true);
+    expect(isEventStoragePath("ev-media", "community-events/ev-media/nested/banner-1.png")).toBe(
+      false
+    );
+    expect(
+      isEventStoragePath("ev-media/nested", "community-events/ev-media/nested/banner.png")
+    ).toBe(false);
   });
 
   it("finalizes and deletes banner & screenshot media after checking file.exists()", async () => {

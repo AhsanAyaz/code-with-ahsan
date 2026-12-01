@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import {
@@ -17,6 +17,7 @@ import {
   Video,
 } from "lucide-react";
 import AdminActionButton from "@/components/admin/AdminActionButton";
+import { isSafePublicUrl } from "@/components/events/eventUtils";
 import { adminFetch, useAdminAccess } from "@/lib/adminAccess/client";
 import { useToast } from "@/contexts/ToastContext";
 import {
@@ -39,6 +40,7 @@ import {
   extractAdminApiError,
   getAllIanaTimezones,
   getDefaultTimezone,
+  mergeSyncedScreenshots,
 } from "./eventAdminUtils";
 
 const MDEditor = dynamic(() => import("@uiw/react-md-editor"), { ssr: false });
@@ -134,6 +136,7 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
     event?.bannerImageUrl ?? null
   );
   const [screenshots, setScreenshots] = useState<EventScreenshot[]>(event?.screenshots ?? []);
+  const lastSyncedScreenshotsRef = useRef<EventScreenshot[]>(event?.screenshots ?? []);
   const [bodyMarkdown, setBodyMarkdown] = useState(event?.bodyMarkdown ?? "");
   const [recapSummaryMarkdown, setRecapSummaryMarkdown] = useState(
     event?.recapSummaryMarkdown ?? ""
@@ -175,6 +178,9 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
     () => resolveAudienceMeterUrl(audienceMeterPin, audienceMeterUrl),
     [audienceMeterPin, audienceMeterUrl]
   );
+  const safeAudienceMeterUrl = isSafePublicUrl(resolvedAudienceMeter)
+    ? resolvedAudienceMeter
+    : null;
 
   const scheduleWillResetReminders = useMemo(() => {
     if (mode !== "edit" || !event || event.status !== "published" || !computedStartDate) {
@@ -206,8 +212,14 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
   };
 
   const handleEventSynced = (updated: CommunityEventDoc) => {
+    const prevServerScreenshots = lastSyncedScreenshotsRef.current;
+    const nextServerScreenshots = updated.screenshots ?? [];
+    lastSyncedScreenshotsRef.current = nextServerScreenshots;
+
     setBannerImageUrl(updated.bannerImageUrl ?? null);
-    setScreenshots(updated.screenshots ?? []);
+    setScreenshots((prev) =>
+      mergeSyncedScreenshots(prev, prevServerScreenshots, nextServerScreenshots)
+    );
     setMeetLink(updated.meetLink ?? "");
     setStatus(updated.status);
     setRegistrationEnabled(updated.registrationEnabled);
@@ -1097,9 +1109,9 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
                   "Enter a Session PIN (resolves to https://app.audiencemeter.pro/s/<pin>) or full URL."}
               </div>
               <div className="flex gap-2 pt-1">
-                {resolvedAudienceMeter ? (
+                {safeAudienceMeterUrl ? (
                   <a
-                    href={resolvedAudienceMeter}
+                    href={safeAudienceMeterUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="btn btn-primary btn-xs gap-1.5"

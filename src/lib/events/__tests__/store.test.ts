@@ -561,6 +561,8 @@ describe("community events merged store", () => {
       expect(isSafePublicUrl("/static/images/a.png", true)).toBe(true);
       expect(isSafePublicUrl("/static/images/a.png", false)).toBe(false);
       expect(isSafePublicUrl("//evil.com/x.png", true)).toBe(false);
+      expect(isSafePublicUrl("/\\evil.com/x.png", true)).toBe(false);
+      expect(isSafePublicUrl("  /\\evil.com/x.png", true)).toBe(false);
       expect(isSafePublicUrl("javascript:alert(1)", true)).toBe(false);
       expect(isSafePublicUrl("   ", true)).toBe(false);
     });

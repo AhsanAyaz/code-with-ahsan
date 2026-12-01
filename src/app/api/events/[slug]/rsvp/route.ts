@@ -3,6 +3,7 @@ import { Timestamp } from "firebase-admin/firestore";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/firebaseAdmin";
 import { buildGoogleCalendarUrl } from "@/lib/events/ics";
+import { getSiteUrl } from "@/lib/events/siteUrl";
 import {
   RsvpPayloadSchema,
   timestampToDate,
@@ -23,13 +24,6 @@ class RouteError extends Error {
     this.status = status;
     this.code = code;
   }
-}
-
-function getSiteUrl(): string {
-  return (process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://www.codewithahsan.dev").replace(
-    /\/+$/,
-    ""
-  );
 }
 
 export async function POST(
@@ -69,11 +63,6 @@ export async function POST(
     }
 
     const regCandidate = regQuerySnap.docs[0];
-    const candidateData = regCandidate.data() as EventRegistrationDoc;
-    if (candidateData.eventSlug !== trimmedSlug) {
-      return NextResponse.json({ error: "Invalid RSVP link" }, { status: 404 });
-    }
-
     const regRef = regCandidate.ref;
     const now = new Date();
     const nowTs = Timestamp.fromDate(now);
@@ -86,7 +75,7 @@ export async function POST(
       }
 
       const regData = regSnap.data() as EventRegistrationDoc;
-      if (regData.eventSlug !== trimmedSlug) {
+      if (!regData.eventId) {
         throw new RouteError(404, "Invalid RSVP link");
       }
 
@@ -101,7 +90,7 @@ export async function POST(
         id: eventSnap.id,
       } as CommunityEventDoc;
 
-      if (eventData.status === "draft") {
+      if (eventData.slug !== trimmedSlug || eventData.status === "draft") {
         throw new RouteError(404, "Event not found");
       }
       if (eventData.status === "cancelled") {
@@ -109,10 +98,7 @@ export async function POST(
       }
 
       const endAt = timestampToDate(eventData.endAt);
-      if (
-        eventData.status === "completed" ||
-        (endAt !== null && now.getTime() > endAt.getTime())
-      ) {
+      if (eventData.status === "completed" || (endAt !== null && now.getTime() > endAt.getTime())) {
         throw new RouteError(410, "This event has already ended.", "ENDED");
       }
 

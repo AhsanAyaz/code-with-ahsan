@@ -182,20 +182,27 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     patch.updatedBy = access.actor.uid;
     patch.updatedAt = nowTs;
 
-    if (remindersReset) {
+    const slugChanged = data.slug !== undefined && data.slug !== existing.slug;
+    if (remindersReset || slugChanged) {
       const regSnap = await db
         .collection(REGISTRATIONS_COLLECTION)
         .where("eventId", "==", eventId)
         .get();
 
       if (!regSnap.empty) {
+        const regPatch: Record<string, unknown> = {
+          updatedAt: nowTs,
+        };
+        if (remindersReset) {
+          regPatch["emailsSent.h24At"] = null;
+          regPatch["emailsSent.h1At"] = null;
+        }
+        if (slugChanged && data.slug !== undefined) {
+          regPatch.eventSlug = data.slug;
+        }
         const regUpdates = regSnap.docs.map((doc) => ({
           ref: doc.ref,
-          data: {
-            "emailsSent.h24At": null,
-            "emailsSent.h1At": null,
-            updatedAt: nowTs,
-          },
+          data: regPatch,
         }));
         await commitBatchUpdates(regUpdates);
       }
@@ -208,14 +215,19 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     const nextTimezone = data.timezone ?? existing.timezone;
     const nextSlug = data.slug ?? existing.slug;
 
+    let calendarSynced = false;
     if (data.syncCalendar === true && existing.googleCalendarEventId && nextStart && nextEnd) {
-      await updateWebinarCalendarEvent(existing.googleCalendarEventId, {
-        title: nextTitle,
-        description: nextDescription || nextTitle,
-        startAt: nextStart,
-        endAt: nextEnd,
-        timezone: nextTimezone || "UTC",
-      });
+      calendarSynced = await updateWebinarCalendarEvent(
+        existing.googleCalendarEventId,
+        {
+          title: nextTitle,
+          description: nextDescription || nextTitle,
+          startAt: nextStart,
+          endAt: nextEnd,
+          timezone: nextTimezone || "UTC",
+        },
+        existing.hostCalendarEmail || undefined
+      );
     }
 
     const refreshedSnap = await eventRef.get();
@@ -232,12 +244,12 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
         id: eventId,
         label: nextTitle,
       },
-      { fields: Object.keys(data), remindersReset }
+      { fields: Object.keys(data), remindersReset, calendarSynced }
     );
 
     revalidateEventPaths(nextSlug, existing.slug !== nextSlug ? existing.slug : undefined);
 
-    return NextResponse.json({ event: updatedEvent, remindersReset });
+    return NextResponse.json({ event: updatedEvent, remindersReset, calendarSynced });
   } catch (error) {
     console.error("[admin/events/id] PATCH failed:", error);
     return NextResponse.json({ error: "Failed to update event" }, { status: 500 });

@@ -1,14 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getLocalEventBySlug } from "@/lib/content/localContent";
 import { generateEventIcs } from "@/lib/events/ics";
+import { getSiteUrl } from "@/lib/events/siteUrl";
 import { getPublicFirestoreEventBySlug } from "@/lib/events/store";
-
-function getSiteUrl(): string {
-  return (process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://www.codewithahsan.dev").replace(
-    /\/+$/,
-    ""
-  );
-}
 
 function sanitizeFilenameSlug(slug: string): string {
   return slug.replace(/[^a-zA-Z0-9._-]/g, "-").replace(/^-+|-+$/g, "") || "event";

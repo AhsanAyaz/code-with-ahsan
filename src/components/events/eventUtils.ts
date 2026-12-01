@@ -1,5 +1,5 @@
 import { formatInTimeZone } from "date-fns-tz";
-import { isValidIanaTimezone } from "@/types/communityEvents";
+import { isValidIanaTimezone } from "@/lib/events/timezone";
 import type { EventContent } from "@/types/content";
 
 export type DisplayStatus = "upcoming" | "happening today" | "completed" | "cancelled";
@@ -78,7 +78,12 @@ export function isSafePublicUrl(
   if (!url) return false;
   const trimmed = url.trim();
   if (!trimmed) return false;
-  if (allowRelative && trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+  if (
+    allowRelative &&
+    trimmed.startsWith("/") &&
+    !trimmed.startsWith("//") &&
+    !trimmed.startsWith("/\\")
+  ) {
     return true;
   }
   try {

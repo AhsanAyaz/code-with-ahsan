@@ -434,6 +434,42 @@ describe("webinar reminders & lifecycle runner", () => {
       expect(declinedDoc.emailsSent.h24At).toBeUndefined();
       expect(timestampToDate(eventDoc.remindersSent.h24At)?.toISOString()).toBe(NOW.toISOString());
     });
+
+    it("leaves emailsSent.h24At and remindersSent.h24At unstamped and increments totalFailed when sendEventReminder24hBatch resolves with all ok: false", async () => {
+      seedEvent({
+        id: "evt_24h_all_false",
+        startAt: offsetMinutes(NOW, 23 * 60),
+        endAt: offsetMinutes(NOW, 24 * 60),
+      });
+      seedRegistration({
+        id: "reg_fail24",
+        eventId: "evt_24h_all_false",
+        email: "fail24@example.com",
+        rsvpStatus: "confirmed",
+        emailsSent: {},
+      });
+
+      mockSend24hBatch.mockResolvedValueOnce([
+        { to: "fail24@example.com", ok: false, error: "Resend error" },
+      ]);
+
+      const summary = await runScheduledEventReminders(NOW);
+
+      expect(summary).toEqual({
+        h24Events: 1,
+        h1Events: 0,
+        postEventEvents: 0,
+        autoCompletedEvents: 0,
+        totalSent: 0,
+        totalFailed: 1,
+      });
+
+      const regDoc = state.registrations.get("reg_fail24") as unknown as EventRegistrationDoc;
+      const eventDoc = state.events.get("evt_24h_all_false") as unknown as CommunityEventDoc;
+      expect(regDoc.emailsSent.h24At).toBeUndefined();
+      expect(eventDoc.remindersSent.h24At).toBeUndefined();
+      expect(state.batchCommitSizes).toEqual([]);
+    });
   });
 
   describe("1h reminder window ([now + 15m, now + 90m])", () => {

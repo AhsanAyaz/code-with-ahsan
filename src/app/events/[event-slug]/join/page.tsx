@@ -22,7 +22,13 @@ interface JoinPageProps {
 }
 
 type JoinPageState =
-  | { kind: "status"; alertClass: string; message: string; eventTitle?: string; feedbackUrl?: string | null }
+  | {
+      kind: "status";
+      alertClass: string;
+      message: string;
+      eventTitle?: string;
+      feedbackUrl?: string | null;
+    }
   | {
       kind: "client";
       mode: "waiting-room" | "active";
@@ -34,7 +40,8 @@ type JoinPageState =
     };
 
 async function resolveJoinPageState(slug: string, token: string): Promise<JoinPageState> {
-  if (!token) {
+  const trimmedSlug = slug?.trim();
+  if (!trimmedSlug || !token) {
     return {
       kind: "status",
       alertClass: "alert-warning",
@@ -57,11 +64,11 @@ async function resolveJoinPageState(slug: string, token: string): Promise<JoinPa
   }
 
   const regData = regSnap.docs[0].data() as EventRegistrationDoc;
-  if (regData.eventSlug !== slug) {
+  if (!regData.eventId) {
     return {
       kind: "status",
       alertClass: "alert-warning",
-      message: "This join link does not match this event.",
+      message: "This join link is invalid or has expired.",
     };
   }
 
@@ -84,6 +91,14 @@ async function resolveJoinPageState(slug: string, token: string): Promise<JoinPa
       kind: "status",
       alertClass: "alert-warning",
       message: "Event not found.",
+    };
+  }
+
+  if (eventData.slug !== trimmedSlug) {
+    return {
+      kind: "status",
+      alertClass: "alert-warning",
+      message: "This join link does not match this event.",
     };
   }
 

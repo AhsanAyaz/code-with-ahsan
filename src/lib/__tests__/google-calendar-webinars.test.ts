@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCipheriv, randomBytes } from "crypto";
 
-const ENCRYPTION_KEY =
-  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 function encryptTestToken(token: string): string {
   const key = Buffer.from(ENCRYPTION_KEY, "hex");
@@ -215,11 +214,7 @@ describe("google-calendar webinar helpers", () => {
       const result = await getAdminCalendarClient();
 
       expect(result).toBeNull();
-      expect(mockWhereSpy).not.toHaveBeenCalledWith(
-        "googleCalendarConnected",
-        "==",
-        true
-      );
+      expect(mockWhereSpy).not.toHaveBeenCalledWith("googleCalendarConnected", "==", true);
       expect(mockSetCredentials).not.toHaveBeenCalled();
     });
 
@@ -241,11 +236,7 @@ describe("google-calendar webinar helpers", () => {
 
       expect(result).not.toBeNull();
       expect(result?.hostCalendarEmail).toBe("emulator-host@example.com");
-      expect(mockWhereSpy).toHaveBeenCalledWith(
-        "googleCalendarConnected",
-        "==",
-        true
-      );
+      expect(mockWhereSpy).toHaveBeenCalledWith("googleCalendarConnected", "==", true);
       expect(mockSetCredentials).toHaveBeenCalledWith({
         refresh_token: "emulator-mentor-token",
       });
@@ -268,11 +259,7 @@ describe("google-calendar webinar helpers", () => {
       const result = await getAdminCalendarClient();
 
       expect(result).toBeNull();
-      expect(mockWhereSpy).not.toHaveBeenCalledWith(
-        "googleCalendarConnected",
-        "==",
-        true
-      );
+      expect(mockWhereSpy).not.toHaveBeenCalledWith("googleCalendarConnected", "==", true);
     });
   });
 
@@ -375,10 +362,7 @@ describe("google-calendar webinar helpers", () => {
           conferenceDataVersion: 1,
           sendUpdates: "all",
           requestBody: expect.objectContaining({
-            attendees: [
-              { email: "admin@codewithahsan.dev" },
-              { email: "guest@example.com" },
-            ],
+            attendees: [{ email: "admin@codewithahsan.dev" }, { email: "guest@example.com" }],
           }),
         })
       );
@@ -456,6 +440,30 @@ describe("google-calendar webinar helpers", () => {
       expect(ok).toBe(false);
       expect(mockEventsPatch).not.toHaveBeenCalled();
     });
+
+    it("early-returns false for blank calendarEventId without looking up OAuth tokens", async () => {
+      mockProfiles.push({
+        id: "admin-doc-1",
+        uid: "admin-uid-1",
+        email: "admin@codewithahsan.dev",
+        isAdmin: true,
+        googleCalendarRefreshToken: encryptTestToken("admin-token"),
+      });
+
+      const input = {
+        title: "Updated Title",
+        description: "Updated description",
+        startAt: new Date("2026-12-21T15:00:00.000Z"),
+        endAt: new Date("2026-12-21T16:30:00.000Z"),
+        timezone: "UTC",
+      };
+
+      expect(await updateWebinarCalendarEvent("", input)).toBe(false);
+      expect(await updateWebinarCalendarEvent("   ", input)).toBe(false);
+      expect(mockWhereSpy).not.toHaveBeenCalled();
+      expect(mockSetCredentials).not.toHaveBeenCalled();
+      expect(mockEventsPatch).not.toHaveBeenCalled();
+    });
   });
 
   describe("deleteWebinarCalendarEvent", () => {
@@ -524,6 +532,22 @@ describe("google-calendar webinar helpers", () => {
 
       const ok = await deleteWebinarCalendarEvent("gcal-webinar-123");
       expect(ok).toBe(false);
+    });
+
+    it("early-returns false for blank calendarEventId without looking up OAuth tokens", async () => {
+      mockProfiles.push({
+        id: "admin-doc-1",
+        uid: "admin-uid-1",
+        email: "admin@codewithahsan.dev",
+        isAdmin: true,
+        googleCalendarRefreshToken: encryptTestToken("admin-token"),
+      });
+
+      expect(await deleteWebinarCalendarEvent("")).toBe(false);
+      expect(await deleteWebinarCalendarEvent("   ")).toBe(false);
+      expect(mockWhereSpy).not.toHaveBeenCalled();
+      expect(mockSetCredentials).not.toHaveBeenCalled();
+      expect(mockEventsDelete).not.toHaveBeenCalled();
     });
   });
 

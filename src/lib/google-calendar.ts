@@ -256,9 +256,7 @@ interface CalendarEventResponseData {
 function extractMeetLink(data: CalendarEventResponseData | undefined): string | null {
   return (
     data?.hangoutLink ||
-    data?.conferenceData?.entryPoints?.find(
-      (ep) => ep.entryPointType === "video"
-    )?.uri ||
+    data?.conferenceData?.entryPoints?.find((ep) => ep.entryPointType === "video")?.uri ||
     null
   );
 }
@@ -472,9 +470,7 @@ export async function createWebinarCalendarEvent(
     const validSpeakerEmails = (input.speakerEmails ?? [])
       .map((email) => email.trim())
       .filter(
-        (email) =>
-          email.length > 0 &&
-          email.toLowerCase() !== hostCalendarEmail.toLowerCase()
+        (email) => email.length > 0 && email.toLowerCase() !== hostCalendarEmail.toLowerCase()
       );
 
     const attendees = [
@@ -553,11 +549,16 @@ export async function updateWebinarCalendarEvent(
   },
   adminEmail?: string
 ): Promise<boolean> {
+  const trimmedEventId = calendarEventId?.trim();
+  if (!trimmedEventId) {
+    return false;
+  }
+
   try {
     const adminClient = await getAdminCalendarClient(adminEmail);
     if (!adminClient) {
       logger.info("Cannot update webinar calendar event - calendar not connected", {
-        calendarEventId,
+        calendarEventId: trimmedEventId,
       });
       return false;
     }
@@ -569,7 +570,7 @@ export async function updateWebinarCalendarEvent(
 
     await calendar.events.patch({
       calendarId: "primary",
-      eventId: calendarEventId,
+      eventId: trimmedEventId,
       sendUpdates: "none",
       requestBody: {
         summary: input.title,
@@ -585,11 +586,11 @@ export async function updateWebinarCalendarEvent(
       },
     });
 
-    logger.info("Updated webinar calendar event", { calendarEventId });
+    logger.info("Updated webinar calendar event", { calendarEventId: trimmedEventId });
     return true;
   } catch (error) {
     logger.error("Failed to update webinar calendar event", {
-      calendarEventId,
+      calendarEventId: trimmedEventId,
       error,
     });
     return false;
@@ -604,11 +605,16 @@ export async function deleteWebinarCalendarEvent(
   calendarEventId: string,
   adminEmail?: string
 ): Promise<boolean> {
+  const trimmedEventId = calendarEventId?.trim();
+  if (!trimmedEventId) {
+    return false;
+  }
+
   try {
     const adminClient = await getAdminCalendarClient(adminEmail);
     if (!adminClient) {
       logger.info("Cannot delete webinar calendar event - calendar not connected", {
-        calendarEventId,
+        calendarEventId: trimmedEventId,
       });
       return false;
     }
@@ -620,11 +626,11 @@ export async function deleteWebinarCalendarEvent(
 
     await calendar.events.delete({
       calendarId: "primary",
-      eventId: calendarEventId,
+      eventId: trimmedEventId,
       sendUpdates: "none",
     });
 
-    logger.info("Deleted webinar calendar event", { calendarEventId });
+    logger.info("Deleted webinar calendar event", { calendarEventId: trimmedEventId });
     return true;
   } catch (error) {
     const err = error as {
@@ -635,14 +641,14 @@ export async function deleteWebinarCalendarEvent(
     const status = err?.response?.status ?? err?.status ?? err?.code;
     if (Number(status) === 404 || Number(status) === 410) {
       logger.info("Webinar calendar event already deleted", {
-        calendarEventId,
+        calendarEventId: trimmedEventId,
         status,
       });
       return true;
     }
 
     logger.error("Failed to delete webinar calendar event", {
-      calendarEventId,
+      calendarEventId: trimmedEventId,
       error,
     });
     return false;

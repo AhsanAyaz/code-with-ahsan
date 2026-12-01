@@ -134,7 +134,9 @@ export default function EventRegistrationsTab({ eventId, eventSlug }: EventRegis
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(objectUrl);
+      setTimeout(() => {
+        URL.revokeObjectURL(objectUrl);
+      }, 1000);
       toast.success("CSV exported");
     } catch {
       toast.error("Network error exporting CSV");
@@ -343,7 +345,7 @@ export default function EventRegistrationsTab({ eventId, eventSlug }: EventRegis
                           <div className="text-[11px] text-base-content/60">
                             {reg.joinClickCount} click{reg.joinClickCount === 1 ? "" : "s"}
                             {reg.firstJoinedAt
-                              ? ` · ${formatLocalTimestamp(reg.firstJoinedAt)}`
+                              ? ` · ${formatLocalTimestamp(reg.firstJoinedAt, "—")}`
                               : ""}
                           </div>
                         </div>
@@ -379,7 +381,7 @@ export default function EventRegistrationsTab({ eventId, eventSlug }: EventRegis
                     </td>
 
                     <td className="text-xs text-base-content/60 whitespace-nowrap">
-                      {formatLocalTimestamp(reg.registeredAt)}
+                      {formatLocalTimestamp(reg.registeredAt, "—")}
                     </td>
                   </tr>
                 );

@@ -1,5 +1,8 @@
 import { z } from "zod";
+import { isValidIanaTimezone } from "@/lib/events/timezone";
 import type { EventType } from "./content";
+
+export { isValidIanaTimezone };
 
 export type CommunityEventStatus = "draft" | "published" | "completed" | "cancelled";
 export type RsvpStatus = "registered" | "confirmed" | "declined";
@@ -196,15 +199,11 @@ function isValidHttpUrl(value: string): boolean {
   }
 }
 
-export function isValidIanaTimezone(tz: string): boolean {
-  const trimmed = tz.trim();
-  if (!trimmed) return false;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: trimmed });
-    return true;
-  } catch {
-    return false;
-  }
+function isValidMediaUrl(value: string): boolean {
+  return (
+    isValidHttpUrl(value) ||
+    (value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\"))
+  );
 }
 
 const optionalHttpUrlSchema = z
@@ -226,10 +225,7 @@ const nullableMediaUrlSchema = z
   .string()
   .trim()
   .max(2048)
-  .refine(
-    (v) => v === "" || isValidHttpUrl(v) || v.startsWith("/"),
-    "Must be a valid http(s) URL or relative path"
-  )
+  .refine((v) => v === "" || isValidMediaUrl(v), "Must be a valid http(s) URL or relative path")
   .nullable()
   .optional();
 
@@ -259,12 +255,7 @@ export const EventSpeakerSchema = z.object({
 
 export const EventScreenshotSchema = z.object({
   id: z.string().trim().min(1),
-  url: z
-    .string()
-    .trim()
-    .min(1)
-    .max(2048)
-    .refine((v) => isValidHttpUrl(v) || v.startsWith("/"), "Invalid screenshot URL"),
+  url: z.string().trim().min(1).max(2048).refine(isValidMediaUrl, "Invalid screenshot URL"),
   storagePath: z.string().trim().min(1).max(500),
   caption: z.string().trim().max(300).optional(),
   uploadedAt: z.string().trim().min(1),
@@ -635,20 +626,21 @@ export function toPublicEvent(doc: CommunityEventDoc): PublicCommunityEvent {
 export function escapeCsvCell(value: unknown): string {
   if (value === null || value === undefined) return "";
 
-  const timestampDate =
-    typeof value === "object" &&
-    value !== null &&
-    "toDate" in value &&
-    typeof (value as { toDate?: unknown }).toDate === "function"
-      ? (value as { toDate(): Date }).toDate()
-      : null;
-
-  let cell =
+  const dateValue =
     value instanceof Date
-      ? value.toISOString()
-      : timestampDate instanceof Date
-        ? timestampDate.toISOString()
-        : String(value);
+      ? value
+      : typeof value === "object" &&
+          "toDate" in value &&
+          typeof (value as { toDate?: unknown }).toDate === "function"
+        ? (value as { toDate(): Date }).toDate()
+        : null;
+
+  if (dateValue instanceof Date) {
+    if (Number.isNaN(dateValue.getTime())) return "";
+    return dateValue.toISOString();
+  }
+
+  let cell = String(value);
 
   if (/^[=+\-@\t\r]/.test(cell)) {
     cell = `'${cell}`;

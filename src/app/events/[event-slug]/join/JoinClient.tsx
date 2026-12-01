@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import EventLocalTime from "@/components/events/EventLocalTime";
 import { isSafePublicUrl } from "@/components/events/eventUtils";
@@ -74,26 +74,19 @@ export default function JoinClient({
   const [error, setError] = useState<string | null>(null);
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
 
-  const handleManualJoin = async () => {
-    setStatus("joining");
-    const outcome = await requestJoinMeetLink(slug, token);
-    if (!outcome.ok) {
-      setStatus("error");
-      setError(outcome.error);
-      return;
-    }
-    setMeetLink(outcome.meetLink);
-    setStatus("ready");
-    window.location.replace(outcome.meetLink);
-  };
+  const autoJoinAttemptedRef = useRef(false);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
-    if (mode !== "active") return;
-    let cancelled = false;
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
-    async function autoJoin() {
-      const outcome = await requestJoinMeetLink(slug, token);
-      if (cancelled) return;
+  const applyJoinOutcome = useCallback(
+    (outcome: Awaited<ReturnType<typeof requestJoinMeetLink>>) => {
+      if (!isMountedRef.current) return;
       if (!outcome.ok) {
         setStatus("error");
         setError(outcome.error);
@@ -102,14 +95,21 @@ export default function JoinClient({
       setMeetLink(outcome.meetLink);
       setStatus("ready");
       window.location.replace(outcome.meetLink);
-    }
+    },
+    []
+  );
 
-    void autoJoin();
+  const handleManualJoin = async () => {
+    setError(null);
+    setStatus("joining");
+    applyJoinOutcome(await requestJoinMeetLink(slug, token));
+  };
 
-    return () => {
-      cancelled = true;
-    };
-  }, [mode, slug, token]);
+  useEffect(() => {
+    if (mode !== "active" || autoJoinAttemptedRef.current) return;
+    autoJoinAttemptedRef.current = true;
+    void requestJoinMeetLink(slug, token).then(applyJoinOutcome);
+  }, [mode, slug, token, applyJoinOutcome]);
 
   useEffect(() => {
     if (mode !== "waiting-room" || !opensAt) return;
@@ -186,7 +186,14 @@ export default function JoinClient({
             <span>{error}</span>
           </div>
           <div className="flex flex-wrap gap-3">
-            <Link href={eventUrl} className="btn btn-primary btn-sm">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => void handleManualJoin()}
+            >
+              Try Again
+            </button>
+            <Link href={eventUrl} className="btn btn-outline btn-sm">
               View Event Page
             </Link>
           </div>

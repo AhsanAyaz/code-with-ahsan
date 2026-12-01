@@ -7,6 +7,7 @@ import { db } from "@/lib/firebaseAdmin";
 import { sendEventConfirmationEmail } from "@/lib/events/email";
 import { buildGoogleCalendarUrl } from "@/lib/events/ics";
 import { checkRateLimit, getClientIp } from "@/lib/events/rateLimit";
+import { getSiteUrl } from "@/lib/events/siteUrl";
 import {
   RegisterPayloadSchema,
   normalizeEmail,
@@ -29,13 +30,6 @@ class RouteError extends Error {
     this.status = status;
     this.code = code;
   }
-}
-
-function getSiteUrl(): string {
-  return (process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://www.codewithahsan.dev").replace(
-    /\/+$/,
-    ""
-  );
 }
 
 function generateToken(): string {
@@ -94,9 +88,7 @@ export async function POST(
   const authContext = await verifyAuth(request);
   const normalizedEmail = normalizeEmail(parsed.data.email);
   const matchingAuthUid =
-    authContext?.uid &&
-    authContext.email &&
-    normalizeEmail(authContext.email) === normalizedEmail
+    authContext?.uid && authContext.email && normalizeEmail(authContext.email) === normalizedEmail
       ? authContext.uid
       : null;
 
@@ -212,7 +204,7 @@ export async function POST(
         const nextUid = existing.uid ?? matchingAuthUid;
         const nextAnswers = speakerQuestion
           ? { ...(existing.answers ?? {}), speakerQuestion }
-          : existing.answers ?? {};
+          : (existing.answers ?? {});
         const updatedReg: EventRegistrationDoc = {
           ...existing,
           name: parsed.data.name,

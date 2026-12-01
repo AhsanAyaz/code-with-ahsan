@@ -601,7 +601,9 @@ describe("Task 5: Public Registration, Bot-Safe RSVP & Tracked Join Flows", () =
       );
       expect(newMismatchRes.status).toBe(200);
       const victimRegId = registrationDocId("evt_1", "victim@example.com");
-      expect((state.registrations.get(victimRegId) as unknown as EventRegistrationDoc).uid).toBeNull();
+      expect(
+        (state.registrations.get(victimRegId) as unknown as EventRegistrationDoc).uid
+      ).toBeNull();
 
       // Re-submitting existing unlinked registration while signed in as different user must NOT attach uid
       const existingMismatchRes = await registerPost(
@@ -613,7 +615,9 @@ describe("Task 5: Public Registration, Bot-Safe RSVP & Tracked Join Flows", () =
         { params: Promise.resolve({ slug: "ai-agents-live" }) }
       );
       expect(existingMismatchRes.status).toBe(200);
-      expect((state.registrations.get(victimRegId) as unknown as EventRegistrationDoc).uid).toBeNull();
+      expect(
+        (state.registrations.get(victimRegId) as unknown as EventRegistrationDoc).uid
+      ).toBeNull();
 
       // Signed-in user with matching email (case/whitespace variant) DOES link uid onto existing unlinked doc
       mockVerifyAuth.mockResolvedValue({
@@ -746,7 +750,9 @@ describe("Task 5: Public Registration, Bot-Safe RSVP & Tracked Join Flows", () =
       expect(confirmJson.rsvpStatus).toBe("confirmed");
       expect(confirmJson.eventTitle).toBe("Building AI Agents Live");
       expect(confirmJson.timezone).toBe("Asia/Karachi");
-      expect(confirmJson.googleCalendarUrl).toContain("https://calendar.google.com/calendar/render?");
+      expect(confirmJson.googleCalendarUrl).toContain(
+        "https://calendar.google.com/calendar/render?"
+      );
       expect(state.events.get("evt_1")!.confirmedCount).toBe(1);
       expect(state.events.get("evt_1")!.declinedCount).toBe(1);
 
@@ -811,6 +817,76 @@ describe("Task 5: Public Registration, Bot-Safe RSVP & Tracked Join Flows", () =
       );
       expect(cancelledRsvpRes.status).toBe(410);
     });
+
+    it("succeeds for new-slug and rejects old-slug with 404 when eventData.slug was renamed while regData.eventSlug is stale", async () => {
+      seedEvent({
+        id: "evt_renamed",
+        slug: "new-slug",
+        startAt: "2026-12-20T14:00:00.000Z",
+        endAt: "2026-12-20T15:00:00.000Z",
+        confirmedCount: 0,
+        attendedCount: 0,
+      });
+      const reg = seedRegistration({
+        id: "reg_stale_slug",
+        eventId: "evt_renamed",
+        eventSlug: "old-slug",
+        rsvpToken: "rsvp_renamed_1234567890123456",
+        joinToken: "join_renamed_1234567890123456",
+      });
+
+      // Requesting old slug must return 404 on both RSVP and Join
+      const oldRsvpRes = await rsvpPost(
+        makePostRequest("/api/events/old-slug/rsvp", {
+          token: reg.rsvpToken,
+          choice: "confirmed",
+        }),
+        { params: Promise.resolve({ slug: "old-slug" }) }
+      );
+      expect(oldRsvpRes.status).toBe(404);
+
+      vi.setSystemTime(new Date("2026-12-20T14:05:00.000Z"));
+      const oldJoinRes = await joinPost(
+        makePostRequest("/api/events/old-slug/join", {
+          token: reg.joinToken,
+        }),
+        { params: Promise.resolve({ slug: "old-slug" }) }
+      );
+      expect(oldJoinRes.status).toBe(404);
+
+      // Requesting new slug succeeds for RSVP, Join API, and Join SSR page
+      vi.setSystemTime(new Date("2026-12-10T12:00:00.000Z"));
+      const newRsvpRes = await rsvpPost(
+        makePostRequest("/api/events/new-slug/rsvp", {
+          token: reg.rsvpToken,
+          choice: "confirmed",
+        }),
+        { params: Promise.resolve({ slug: "new-slug" }) }
+      );
+      expect(newRsvpRes.status).toBe(200);
+      expect((await newRsvpRes.json()).rsvpStatus).toBe("confirmed");
+      expect(state.events.get("evt_renamed")!.confirmedCount).toBe(1);
+
+      vi.setSystemTime(new Date("2026-12-20T14:05:00.000Z"));
+      const newJoinPageHtml = renderToStaticMarkup(
+        await JoinPage({
+          params: Promise.resolve({ "event-slug": "new-slug" }),
+          searchParams: Promise.resolve({ t: reg.joinToken }),
+        })
+      );
+      expect(newJoinPageHtml).toContain("Joining Google Meet");
+      expect(newJoinPageHtml).not.toContain(SECRET_MEET_LINK);
+
+      const newJoinRes = await joinPost(
+        makePostRequest("/api/events/new-slug/join", {
+          token: reg.joinToken,
+        }),
+        { params: Promise.resolve({ slug: "new-slug" }) }
+      );
+      expect(newJoinRes.status).toBe(200);
+      expect(await newJoinRes.json()).toEqual({ ok: true, meetLink: SECRET_MEET_LINK });
+      expect(state.events.get("evt_renamed")!.attendedCount).toBe(1);
+    });
   });
 
   describe("POST /api/events/[slug]/join", () => {
@@ -832,7 +908,9 @@ describe("Task 5: Public Registration, Bot-Safe RSVP & Tracked Join Flows", () =
       );
       expect(earlyRes.status).toBe(403);
       expect((await earlyRes.json()).code).toBe("TOO_EARLY");
-      expect((state.registrations.get(reg.id) as unknown as EventRegistrationDoc).attended).toBe(false);
+      expect((state.registrations.get(reg.id) as unknown as EventRegistrationDoc).attended).toBe(
+        false
+      );
       expect(state.events.get("evt_1")!.attendedCount).toBe(0);
 
       // Inside window at exact boundary startAt - 30m (13:30 UTC) -> first join sets attended, timestamps, joinClickCount=1, attendedCount=1
@@ -1005,7 +1083,11 @@ describe("Task 5: Public Registration, Bot-Safe RSVP & Tracked Join Flows", () =
 
       // Missing meetLink, cancelled, and invalid token states
       vi.setSystemTime(new Date("2026-12-20T14:00:00.000Z"));
-      seedEvent({ meetLink: null, startAt: "2026-12-20T14:00:00.000Z", endAt: "2026-12-20T15:00:00.000Z" });
+      seedEvent({
+        meetLink: null,
+        startAt: "2026-12-20T14:00:00.000Z",
+        endAt: "2026-12-20T15:00:00.000Z",
+      });
       const missingHtml = renderToStaticMarkup(
         await JoinPage({
           params: Promise.resolve({ "event-slug": "ai-agents-live" }),
@@ -1014,7 +1096,11 @@ describe("Task 5: Public Registration, Bot-Safe RSVP & Tracked Join Flows", () =
       );
       expect(missingHtml).toContain("hasn&#x27;t been posted yet");
 
-      seedEvent({ status: "cancelled", startAt: "2026-12-20T14:00:00.000Z", endAt: "2026-12-20T15:00:00.000Z" });
+      seedEvent({
+        status: "cancelled",
+        startAt: "2026-12-20T14:00:00.000Z",
+        endAt: "2026-12-20T15:00:00.000Z",
+      });
       const cancelledHtml = renderToStaticMarkup(
         await JoinPage({
           params: Promise.resolve({ "event-slug": "ai-agents-live" }),

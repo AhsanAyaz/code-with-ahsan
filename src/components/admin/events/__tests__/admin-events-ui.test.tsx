@@ -44,7 +44,13 @@ import AdminEventsPage from "@/app/admin/events/page";
 import AdminEventsListClient from "../AdminEventsListClient";
 import EventEditorForm from "../EventEditorForm";
 import EventEmailsTab from "../EventEmailsTab";
-import { extractAdminApiError, formatEventDateTime, getAllIanaTimezones } from "../eventAdminUtils";
+import {
+  extractAdminApiError,
+  formatEventDateTime,
+  formatLocalTimestamp,
+  getAllIanaTimezones,
+  mergeSyncedScreenshots,
+} from "../eventAdminUtils";
 
 function makeSampleEvent(overrides: Partial<CommunityEventDoc> = {}): CommunityEventDoc {
   return {
@@ -170,5 +176,57 @@ describe("admin events UI helpers & components", () => {
     );
     expect(adminHtml).not.toContain("admin-action-lock");
     expect(adminHtml).toContain("Recap &amp; Recording to All Registrants");
+    expect(adminHtml).toContain("30-minute reminder workflow");
+    expect(adminHtml).not.toContain("hourly reminder workflow");
+  });
+
+  it("supports custom emptyLabel in formatLocalTimestamp, preserves unsaved screenshot captions across syncs, and guards unsafe AudienceMeter URLs", () => {
+    expect(formatLocalTimestamp(null)).toBe("Not sent yet");
+    expect(formatLocalTimestamp(null, "—")).toBe("—");
+
+    const prevServer = [
+      {
+        id: "shot-1",
+        url: "https://example.com/1.png",
+        storagePath: "community-events/evt-1/1.png",
+        caption: "Initial",
+        uploadedAt: "2026-12-01T10:00:00.000Z",
+      },
+    ];
+    const localWithDraft = [{ ...prevServer[0], caption: "Unsaved draft caption" }];
+    const nextAfterSecondUpload = [
+      ...prevServer,
+      {
+        id: "shot-2",
+        url: "https://example.com/2.png",
+        storagePath: "community-events/evt-1/2.png",
+        uploadedAt: "2026-12-01T10:05:00.000Z",
+      },
+    ];
+    const mergedAfterUpload = mergeSyncedScreenshots(
+      localWithDraft,
+      prevServer,
+      nextAfterSecondUpload
+    );
+    expect(mergedAfterUpload[0].caption).toBe("Unsaved draft caption");
+    expect(mergedAfterUpload[1].id).toBe("shot-2");
+
+    // When the server saves the caption, adopt the server's trimmed caption
+    const nextAfterSave = [{ ...prevServer[0], caption: "Saved caption" }];
+    expect(mergeSyncedScreenshots(localWithDraft, prevServer, nextAfterSave)[0].caption).toBe(
+      "Saved caption"
+    );
+
+    authState.role = "admin";
+    const unsafeHtml = renderToStaticMarkup(
+      <EventEditorForm
+        mode="edit"
+        event={makeSampleEvent({
+          audienceMeterPin: null,
+          audienceMeterUrl: "javascript:alert(1)",
+        })}
+      />
+    );
+    expect(unsafeHtml).not.toContain('href="javascript:alert(1)"');
   });
 });

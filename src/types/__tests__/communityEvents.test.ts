@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, it, expect } from "vitest";
+import { isValidIanaTimezone as isValidTzFromHelper } from "@/lib/events/timezone";
 import {
   normalizeEmail,
   registrationDocId,
@@ -8,8 +9,10 @@ import {
   computeSpotsRemaining,
   toPublicEvent,
   escapeCsvCell,
+  isValidIanaTimezone,
   CreateEventSchema,
   UpdateEventSchema,
+  EventScreenshotSchema,
   RegisterPayloadSchema,
   RsvpPayloadSchema,
   JoinPayloadSchema,
@@ -205,6 +208,14 @@ describe("escapeCsvCell", () => {
     expect(escapeCsvCell('Doe, "Jane"')).toBe('"Doe, ""Jane"""');
     expect(escapeCsvCell("Line 1\nLine 2")).toBe('"Line 1\nLine 2"');
   });
+
+  it("formats valid Dates/Timestamps and returns empty string for invalid Dates instead of throwing", () => {
+    const validIso = "2026-12-15T14:00:00.000Z";
+    expect(escapeCsvCell(new Date(validIso))).toBe(validIso);
+    expect(escapeCsvCell({ toDate: () => new Date(validIso) })).toBe(validIso);
+    expect(escapeCsvCell(new Date("not-a-date"))).toBe("");
+    expect(escapeCsvCell({ toDate: () => new Date("not-a-date") })).toBe("");
+  });
 });
 
 describe("Zod schemas", () => {
@@ -308,5 +319,74 @@ describe("Zod schemas", () => {
         caption: "Opening slide",
       }).success
     ).toBe(true);
+  });
+
+  it("rejects protocol-relative // and backslash /\\ media URLs while allowing safe https and / paths", () => {
+    const baseEvent = {
+      title: "Media Validation",
+      slug: "media-validation",
+      startAt: "2026-12-15T14:00:00Z",
+      timezone: "UTC",
+    };
+
+    expect(
+      CreateEventSchema.safeParse({
+        ...baseEvent,
+        bannerImageUrl: "/api/dev/storage-download?path=community-events%2F1%2Fbanner.png",
+      }).success
+    ).toBe(true);
+    expect(
+      CreateEventSchema.safeParse({
+        ...baseEvent,
+        bannerImageUrl: "https://storage.googleapis.com/bucket/banner.png",
+      }).success
+    ).toBe(true);
+    expect(
+      CreateEventSchema.safeParse({
+        ...baseEvent,
+        bannerImageUrl: "//evil.example.com/banner.png",
+      }).success
+    ).toBe(false);
+    expect(
+      CreateEventSchema.safeParse({
+        ...baseEvent,
+        bannerImageUrl: "/\\evil.example.com/banner.png",
+      }).success
+    ).toBe(false);
+    expect(
+      UpdateEventSchema.safeParse({
+        bannerImageUrl: "//evil.example.com/banner.png",
+      }).success
+    ).toBe(false);
+    expect(
+      UpdateEventSchema.safeParse({
+        bannerImageUrl: "/\\evil.example.com/banner.png",
+      }).success
+    ).toBe(false);
+
+    const baseShot = {
+      id: "shot-1",
+      storagePath: "community-events/evt-1/shot-1.png",
+      uploadedAt: "2026-12-01T10:00:00.000Z",
+    };
+    expect(
+      EventScreenshotSchema.safeParse({ ...baseShot, url: "/api/dev/storage-download?path=x" })
+        .success
+    ).toBe(true);
+    expect(
+      EventScreenshotSchema.safeParse({ ...baseShot, url: "//evil.example.com/shot.png" }).success
+    ).toBe(false);
+    expect(
+      EventScreenshotSchema.safeParse({ ...baseShot, url: "/\\evil.example.com/shot.png" }).success
+    ).toBe(false);
+    expect(
+      EventScreenshotSchema.safeParse({ ...baseShot, url: "javascript:alert(1)" }).success
+    ).toBe(false);
+  });
+
+  it("shares isValidIanaTimezone between @/lib/events/timezone and @/types/communityEvents", () => {
+    expect(isValidIanaTimezone).toBe(isValidTzFromHelper);
+    expect(isValidIanaTimezone("Asia/Karachi")).toBe(true);
+    expect(isValidIanaTimezone("Invalid/Zone")).toBe(false);
   });
 });

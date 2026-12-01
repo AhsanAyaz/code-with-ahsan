@@ -7,6 +7,7 @@ import {
 } from "@/lib/email";
 import { htmlEscape } from "@/lib/email-blast/escapeHtml";
 import { buildGoogleCalendarUrl, generateEventIcs } from "@/lib/events/ics";
+import { getSiteUrl } from "@/lib/events/siteUrl";
 import {
   resolveAudienceMeterUrl,
   timestampToDate,
@@ -14,8 +15,8 @@ import {
   type EventRegistrationDoc,
 } from "@/types/communityEvents";
 
-function getSiteUrl(): string {
-  return (process.env.NEXT_PUBLIC_SITE_URL ?? "https://codewithahsan.dev").replace(/\/+$/, "");
+function sanitizeSubjectTitle(title: string): string {
+  return title.replace(/[\r\n]+/g, " ").trim();
 }
 
 function isSafeHttpUrl(raw: string): boolean {
@@ -196,7 +197,7 @@ export async function sendEventConfirmationEmail(
     locationUrl: urls.joinUrl,
   });
 
-  const subject = `You're registered: ${event.title}`;
+  const subject = `You're registered: ${sanitizeSubjectTitle(event.title)}`;
   const bodyHtml = `
     <h2>You're in, ${htmlEscape(registration.name)}!</h2>
     <p>Thanks for registering for <strong>${htmlEscape(event.title)}</strong>. We've attached a calendar invite (<code>.ics</code>) to this email.</p>
@@ -232,7 +233,7 @@ export async function sendEventReminder24hBatch(
   const siteUrl = getSiteUrl();
   const { formattedDateTime } = resolveEventTiming(event);
   const speakersText = formatSpeakersText(event);
-  const subject = `Tomorrow: ${event.title}`;
+  const subject = `Tomorrow: ${sanitizeSubjectTitle(event.title)}`;
 
   const payloads: BatchEmailPayload[] = registrations.map((registration) => {
     const urls = buildEventUrls(event, registration, siteUrl);
@@ -267,7 +268,7 @@ export async function sendEventReminder1hBatch(
   const siteUrl = getSiteUrl();
   const { formattedDateTime } = resolveEventTiming(event);
   const speakersText = formatSpeakersText(event);
-  const subject = `Starting in 1 hour: ${event.title}`;
+  const subject = `Starting in 1 hour: ${sanitizeSubjectTitle(event.title)}`;
 
   const payloads: BatchEmailPayload[] = registrations.map((registration) => {
     const urls = buildEventUrls(event, registration, siteUrl);
@@ -304,7 +305,7 @@ export async function sendEventFeedbackBatch(
   const siteUrl = getSiteUrl();
   const safeFeedbackUrl = htmlEscape(feedbackUrl);
   const eventUrl = `${siteUrl}/events/${encodeURIComponent(event.slug)}`;
-  const subject = `How was "${event.title}"? Share your feedback`;
+  const subject = `How was "${sanitizeSubjectTitle(event.title)}"? Share your feedback`;
 
   const payloads: BatchEmailPayload[] = registrations.map((registration) => {
     const bodyHtml = `
@@ -337,7 +338,7 @@ export async function sendEventRecapBatch(
   const siteUrl = getSiteUrl();
   const eventUrl = `${siteUrl}/events/${encodeURIComponent(event.slug)}`;
   const safeEventUrl = htmlEscape(eventUrl);
-  const subject = `Recap & Recordings: ${event.title}`;
+  const subject = `Recap & Recordings: ${sanitizeSubjectTitle(event.title)}`;
 
   const recordings = (event.recordingUrls ?? []).filter((rec) => isSafeHttpUrl(rec.url));
   const recordingsHtml =
@@ -388,7 +389,7 @@ export async function sendEventCancellationBatch(
   const siteUrl = getSiteUrl();
   const { formattedDateTime } = resolveEventTiming(event);
   const trimmedReason = reason?.trim();
-  const subject = `Cancelled: ${event.title}`;
+  const subject = `Cancelled: ${sanitizeSubjectTitle(event.title)}`;
 
   const reasonHtml = trimmedReason
     ? `

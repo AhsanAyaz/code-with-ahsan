@@ -78,10 +78,13 @@ export function isStorageEmulatorMode(): boolean {
 }
 
 export function isEventStoragePath(eventId: string, storagePath: string): boolean {
+  if (!eventId || eventId.includes("/")) return false;
   const prefix = `community-events/${eventId}/`;
+  if (!storagePath.startsWith(prefix) || storagePath.length <= prefix.length) {
+    return false;
+  }
   return (
-    storagePath.startsWith(prefix) &&
-    storagePath.length > prefix.length &&
+    !storagePath.slice(prefix.length).includes("/") &&
     !storagePath.includes("..") &&
     !storagePath.includes("\\")
   );
@@ -307,7 +310,7 @@ export async function getEventDocOr404(eventId: string): Promise<
   | { ok: false; response: NextResponse }
 > {
   const trimmedId = eventId?.trim();
-  if (!trimmedId) {
+  if (!trimmedId || trimmedId.includes("/")) {
     return {
       ok: false,
       response: NextResponse.json({ error: "Event not found" }, { status: 404 }),

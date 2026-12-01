@@ -4,6 +4,7 @@ import {
   isValidIanaTimezone,
   timestampToDate,
   type CommunityEventStatus,
+  type EventScreenshot,
   type FirestoreTimestampLike,
 } from "@/types/communityEvents";
 import type { EventType } from "@/types/content";
@@ -108,15 +109,49 @@ export function formatEventDateTime(
 }
 
 /** Formats a timestamp in the viewer's local locale for audit/email logs. */
-export function formatLocalTimestamp(value: FirestoreTimestampLike | null | undefined): string {
+export function formatLocalTimestamp(
+  value: FirestoreTimestampLike | null | undefined,
+  emptyLabel = "Not sent yet"
+): string {
   const date = timestampToDate(value);
-  if (!date) return "Not sent yet";
+  if (!date) return emptyLabel;
   return date.toLocaleString(undefined, {
     year: "numeric",
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
+  });
+}
+
+/**
+ * Reconciles server-synced screenshot lists with any unsaved local caption edits
+ * so uploading or deleting one screenshot does not clobber another's draft caption.
+ */
+export function mergeSyncedScreenshots(
+  localScreenshots: EventScreenshot[],
+  prevServerScreenshots: EventScreenshot[],
+  nextServerScreenshots: EventScreenshot[]
+): EventScreenshot[] {
+  const localById = new Map(localScreenshots.map((shot) => [shot.id, shot]));
+  const prevServerById = new Map(prevServerScreenshots.map((shot) => [shot.id, shot]));
+
+  return nextServerScreenshots.map((nextShot) => {
+    const localShot = localById.get(nextShot.id);
+    if (!localShot) return nextShot;
+
+    const prevServerShot = prevServerById.get(nextShot.id);
+    const serverCaptionChanged = (nextShot.caption ?? "") !== (prevServerShot?.caption ?? "");
+    const hasLocalCaptionEdit = (localShot.caption ?? "") !== (prevServerShot?.caption ?? "");
+
+    if (!serverCaptionChanged && hasLocalCaptionEdit) {
+      return {
+        ...nextShot,
+        caption: localShot.caption,
+      };
+    }
+
+    return nextShot;
   });
 }
 

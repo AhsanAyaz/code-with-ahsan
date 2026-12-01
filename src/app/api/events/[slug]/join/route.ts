@@ -19,12 +19,7 @@ class RouteError extends Error {
   code?: string;
   extra?: Record<string, unknown>;
 
-  constructor(
-    status: number,
-    message: string,
-    code?: string,
-    extra?: Record<string, unknown>
-  ) {
+  constructor(status: number, message: string, code?: string, extra?: Record<string, unknown>) {
     super(message);
     this.status = status;
     this.code = code;
@@ -69,11 +64,6 @@ export async function POST(
     }
 
     const regCandidate = regQuerySnap.docs[0];
-    const candidateData = regCandidate.data() as EventRegistrationDoc;
-    if (candidateData.eventSlug !== trimmedSlug) {
-      return NextResponse.json({ error: "Invalid join link" }, { status: 404 });
-    }
-
     const regRef = regCandidate.ref;
     const now = new Date();
     const nowTs = Timestamp.fromDate(now);
@@ -85,7 +75,7 @@ export async function POST(
       }
 
       const regData = regSnap.data() as EventRegistrationDoc;
-      if (regData.eventSlug !== trimmedSlug) {
+      if (!regData.eventId) {
         throw new RouteError(404, "Invalid join link");
       }
 
@@ -100,7 +90,7 @@ export async function POST(
         id: eventSnap.id,
       } as CommunityEventDoc;
 
-      if (eventData.status === "draft") {
+      if (eventData.slug !== trimmedSlug || eventData.status === "draft") {
         throw new RouteError(404, "Event not found");
       }
 

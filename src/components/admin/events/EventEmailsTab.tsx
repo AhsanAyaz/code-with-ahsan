@@ -270,8 +270,8 @@ export default function EventEmailsTab({
             <h3 className="card-title text-base">Automated Scheduled Reminders</h3>
           </div>
           <p className="text-xs text-base-content/60">
-            Processed by the hourly reminder workflow for published/completed events. Toggles save
-            immediately.
+            Processed by the 30-minute reminder workflow for published/completed events. Toggles
+            save immediately.
           </p>
 
           <div className="divide-y divide-base-300">
