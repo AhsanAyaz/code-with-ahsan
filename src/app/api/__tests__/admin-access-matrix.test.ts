@@ -90,6 +90,10 @@ const fx = vi.hoisted(() => {
 
 vi.mock("@/lib/firebaseAdmin", () => ({ db: fx.db, auth: {}, storage: null }));
 vi.mock("firebase-admin/firestore", () => ({
+  Timestamp: {
+    fromDate: (d: Date) => d,
+    now: () => new Date(),
+  },
   FieldValue: {
     serverTimestamp: () => "SERVER_TS",
     delete: () => "DELETE",
@@ -138,6 +142,14 @@ vi.mock("@/lib/course-mdx", () => ({
 vi.mock("child_process", () => ({ execSync: vi.fn() }));
 vi.mock("@/lib/consulting/config", () => ({ getConsultingSettings: vi.fn(async () => ({})) }));
 vi.mock("@/lib/consulting/reviewEmail", () => ({ sendConsultingReviewRequestEmail: vi.fn() }));
+vi.mock("@/lib/google-calendar", () => ({
+  createWebinarCalendarEvent: vi.fn(),
+  updateWebinarCalendarEvent: vi.fn(async () => true),
+  deleteWebinarCalendarEvent: vi.fn(async () => true),
+}));
+vi.mock("@/lib/events/reminders", () => ({
+  sendEventEmailCampaign: vi.fn(async () => ({ eligible: 0, sent: 0, skipped: 0, failed: 0 })),
+}));
 
 // ─── Imports (after mocks) ────────────────────────────────────────────────────
 
@@ -146,6 +158,8 @@ import { deleteChallenge, createChallenge } from "@/services/ChallengeService";
 import { deleteCourse, updateCourse } from "@/lib/course-mdx";
 import { sendEmailBatch } from "@/lib/email";
 import { runAcceptanceTransaction } from "@/lib/ambassador/acceptance";
+import { deleteWebinarCalendarEvent } from "@/lib/google-calendar";
+import { sendEventEmailCampaign } from "@/lib/events/reminders";
 import { DELETE as challengeDELETE } from "../admin/challenges/[id]/route";
 import { POST as challengePOST } from "../admin/challenges/route";
 import { DELETE as courseDELETE, PATCH as coursePATCH } from "../admin/courses/[slug]/route";
@@ -155,6 +169,13 @@ import {
   PUT as winnersPUT,
   DELETE as winnersDELETE,
 } from "../admin/events/[eventId]/winners/route";
+import { POST as communityEventsPOST } from "../admin/events/route";
+import {
+  PATCH as communityEventPATCH,
+  DELETE as communityEventDELETE,
+} from "../admin/events/[eventId]/route";
+import { POST as communityEventCancelPOST } from "../admin/events/[eventId]/cancel/route";
+import { POST as communityEventEmailsPOST } from "../admin/events/[eventId]/emails/route";
 import { DELETE as bypassDELETE } from "../admin/ambassador/eligibility-bypasses/[uid]/route";
 import {
   PATCH as applicationPATCH,
@@ -213,6 +234,25 @@ const destructive: Array<{ name: string; call: Call; sideEffect?: () => unknown 
   {
     name: "DELETE admin/events/[eventId]/winners",
     call: () => winnersDELETE(req("DELETE"), p({ eventId: "ev1" })),
+  },
+  {
+    name: "DELETE admin/events/[eventId]",
+    call: () => communityEventDELETE(req("DELETE"), p({ eventId: "ev1" })),
+    sideEffect: () => deleteWebinarCalendarEvent,
+  },
+  {
+    name: "POST admin/events/[eventId]/cancel",
+    call: () =>
+      communityEventCancelPOST(
+        req("POST", { deleteCalendarEvent: true, sendCancellationEmail: true }),
+        p({ eventId: "ev1" })
+      ),
+    sideEffect: () => sendEventEmailCampaign,
+  },
+  {
+    name: "POST admin/events/[eventId]/emails",
+    call: () => communityEventEmailsPOST(req("POST", { kind: "h24" }), p({ eventId: "ev1" })),
+    sideEffect: () => sendEventEmailCampaign,
   },
   {
     name: "DELETE admin/ambassador/eligibility-bypasses/[uid]",
@@ -326,6 +366,25 @@ const moderatorWrites: Array<{ name: string; action: string; call: Call; ok?: nu
         }),
         p({ eventId: "ev1" })
       ),
+  },
+  {
+    name: "POST admin/events",
+    action: "events.create",
+    ok: 201,
+    call: () =>
+      communityEventsPOST(
+        req("POST", {
+          title: "Community AI Webinar",
+          slug: "community-ai-webinar-matrix-test",
+          startAt: "2026-12-20T15:00:00.000Z",
+        })
+      ),
+  },
+  {
+    name: "PATCH admin/events/[eventId]",
+    action: "events.update",
+    call: () =>
+      communityEventPATCH(req("PATCH", { title: "Updated Webinar Title" }), p({ eventId: "ev1" })),
   },
   {
     name: "PATCH ambassador/events/admin",
