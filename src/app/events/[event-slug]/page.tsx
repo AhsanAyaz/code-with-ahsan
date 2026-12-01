@@ -3,6 +3,7 @@ import { getEventBySlug } from "@/lib/content/contentProvider";
 import { getLocalEvents } from "@/lib/content/localContent";
 import LegitMarkdown from "@/components/LegitMarkdown";
 import EventLocalTime from "@/components/events/EventLocalTime";
+import WebinarRegistrationCard from "@/components/events/WebinarRegistrationCard";
 import {
   getEventDisplayStatus,
   getStatusDisplay,
@@ -179,22 +180,25 @@ export default async function EventDetailPage({ params }: PageProps) {
         </div>
       </section>
 
-      {/* Task 5: Mount <WebinarRegistrationCard /> here */}
-      {isFirestoreEvent &&
-      !isCancelled &&
-      !isCompleted &&
-      event.registrationEnabled &&
-      event.spotsRemaining === 0 ? (
+      {isFirestoreEvent && !isCancelled && !isCompleted && event.registrationEnabled ? (
         <section className="bg-base-100 page-padding pt-10">
           <div className="max-w-3xl mx-auto">
-            <div className="card bg-base-200 border border-base-300">
-              <div className="card-body">
-                <h2 className="card-title text-base-content">Registration is full</h2>
-                <p className="text-sm text-base-content/70">
-                  All spots for this session have been claimed.
-                </p>
+            {event.spotsRemaining === 0 ? (
+              <div className="card bg-base-200 border border-base-300">
+                <div className="card-body">
+                  <h2 className="card-title text-base-content">Registration is full</h2>
+                  <p className="text-sm text-base-content/70">
+                    All spots for this session have been claimed.
+                  </p>
+                </div>
               </div>
-            </div>
+            ) : (
+              <WebinarRegistrationCard
+                slug={event.slug}
+                eventTitle={event.title}
+                spotsRemaining={event.spotsRemaining ?? null}
+              />
+            )}
           </div>
         </section>
       ) : null}
