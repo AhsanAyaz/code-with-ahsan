@@ -1,0 +1,174 @@
+import { describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { can, type AdminRole } from "@/lib/adminAccess/actions";
+import type { CommunityEventDoc } from "@/types/communityEvents";
+
+const authState = vi.hoisted(() => ({ role: "admin" as AdminRole | null }));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    push: vi.fn(),
+    refresh: vi.fn(),
+  }),
+}));
+
+vi.mock("@/contexts/ToastContext", () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    error: vi.fn(),
+    info: vi.fn(),
+    warning: vi.fn(),
+    showToast: vi.fn(),
+    removeToast: vi.fn(),
+    toasts: [],
+  }),
+}));
+
+vi.mock("@/lib/adminAccess/client", () => ({
+  adminFetch: vi.fn(),
+  adminErrorMessage: vi.fn(async (_res: Response, fallback: string) => fallback),
+  useAdminAccess: () => ({
+    status: "ready",
+    role: authState.role,
+    email: "staff@example.com",
+    can: (action: Parameters<typeof can>[1]) => can(authState.role, action),
+    refresh: async () => {},
+  }),
+}));
+
+vi.mock("@/hooks/useStreamerMode", () => ({
+  useStreamerMode: () => ({ isStreamerMode: false, toggleStreamerMode: vi.fn() }),
+}));
+
+import AdminEventsPage from "@/app/admin/events/page";
+import AdminEventsListClient from "../AdminEventsListClient";
+import EventEditorForm from "../EventEditorForm";
+import EventEmailsTab from "../EventEmailsTab";
+import { extractAdminApiError, formatEventDateTime, getAllIanaTimezones } from "../eventAdminUtils";
+
+function makeSampleEvent(overrides: Partial<CommunityEventDoc> = {}): CommunityEventDoc {
+  return {
+    id: "evt-1",
+    slug: "agent-webinar",
+    title: "Building AI Agents",
+    description: "Deep dive into ADK.",
+    type: "webinar",
+    status: "published",
+    isVisible: true,
+    visibilityOrder: 0,
+    startAt: "2026-12-20T14:00:00.000Z",
+    endAt: "2026-12-20T15:00:00.000Z",
+    timezone: "Asia/Karachi",
+    durationMinutes: 60,
+    location: "Online — Google Meet",
+    speaker: "Ahsan Ayaz",
+    speakers: [{ name: "Ahsan Ayaz", role: "GDE" }],
+    speakerProposalId: null,
+    bannerImageUrl: null,
+    bannerStoragePath: null,
+    bodyMarkdown: "## Agenda",
+    recapSummaryMarkdown: null,
+    screenshots: [],
+    recordingUrls: [],
+    meetLink: "https://meet.google.com/abc-defg-hij",
+    googleCalendarEventId: "cal-evt-1",
+    hostCalendarEmail: "host@example.com",
+    registrationEnabled: true,
+    registrationClosedAt: null,
+    capacity: 100,
+    registrationCount: 42,
+    confirmedCount: 30,
+    declinedCount: 2,
+    attendedCount: 18,
+    formSchema: null,
+    audienceMeterPin: "123456",
+    audienceMeterUrl: null,
+    remindersEnabled: { h24: true, h1: true, postEvent: true },
+    remindersSent: { h24At: "2026-12-19T14:00:00.000Z" },
+    createdBy: "uid-admin",
+    updatedBy: "uid-admin",
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("admin events UI helpers & components", () => {
+  it("formats event date/time safely in IANA timezones", () => {
+    const formatted = formatEventDateTime("2026-12-20T14:00:00.000Z", "Asia/Karachi");
+    expect(formatted).toContain("Dec 20, 2026");
+    expect(formatted).toContain("7:00 PM");
+    expect(formatEventDateTime("invalid-date", "UTC")).toBe("—");
+    expect(getAllIanaTimezones().length).toBeGreaterThan(10);
+  });
+
+  it("extracts nested Zod field error messages cleanly", async () => {
+    const res = new Response(
+      JSON.stringify({
+        error: "Validation failed",
+        details: { fieldErrors: { slug: ["Slug is already taken"] } },
+      }),
+      { status: 400 }
+    );
+    expect(await extractAdminApiError(res, "Fallback")).toBe(
+      "Validation failed: slug — Slug is already taken"
+    );
+  });
+
+  it("preserves Legacy Hackathon Winners links alongside Community Events section", () => {
+    authState.role = "admin";
+    const html = renderToStaticMarkup(<AdminEventsPage />);
+    expect(html).toContain("Community Events &amp; Webinars");
+    expect(html).toContain("Legacy Hackathon Winners");
+    expect(html).toContain('href="/admin/events/new"');
+    expect(html).toContain('href="/admin/events/cwa-ship-karachi-2026"');
+    expect(html).toContain('href="/admin/events/cwa-promptathon-2026"');
+  });
+
+  it("shows + New Event button for moderators (events.create)", () => {
+    authState.role = "moderator";
+    const html = renderToStaticMarkup(<AdminEventsListClient />);
+    expect(html).toContain('href="/admin/events/new"');
+    expect(html).toContain("New Event");
+  });
+
+  it("renders AudienceMeter resolved link preview and gates Danger Zone for moderators", () => {
+    authState.role = "moderator";
+    const modHtml = renderToStaticMarkup(<EventEditorForm mode="edit" event={makeSampleEvent()} />);
+    expect(modHtml).toContain("https://app.audiencemeter.pro/s/123456");
+    expect(modHtml).toContain("Sync changes to Calendar");
+    expect(modHtml).toContain("v1 webinars are online-only");
+    expect(modHtml).toContain("admin-action-lock");
+
+    authState.role = "admin";
+    const adminHtml = renderToStaticMarkup(
+      <EventEditorForm mode="edit" event={makeSampleEvent({ googleCalendarEventId: null })} />
+    );
+    expect(adminHtml).toContain("Generate Google Meet &amp; Calendar Event");
+    expect(adminHtml).not.toContain("admin-action-lock");
+  });
+
+  it("gates manual email send buttons on events.emails.send and warns if AudienceMeter missing", () => {
+    authState.role = "moderator";
+    const modHtml = renderToStaticMarkup(
+      <EventEmailsTab
+        event={makeSampleEvent({ audienceMeterPin: null, audienceMeterUrl: null })}
+        onEventUpdated={vi.fn()}
+        onRefreshEvent={vi.fn(async () => {})}
+      />
+    );
+    expect(modHtml).toContain("No AudienceMeter PIN or URL is configured yet");
+    expect(modHtml).toContain("admin-action-lock");
+
+    authState.role = "admin";
+    const adminHtml = renderToStaticMarkup(
+      <EventEmailsTab
+        event={makeSampleEvent()}
+        onEventUpdated={vi.fn()}
+        onRefreshEvent={vi.fn(async () => {})}
+      />
+    );
+    expect(adminHtml).not.toContain("admin-action-lock");
+    expect(adminHtml).toContain("Recap &amp; Recording to All Registrants");
+  });
+});
