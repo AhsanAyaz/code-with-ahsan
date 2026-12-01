@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminAccess, logAdminAction } from "@/lib/adminAccess/server";
-import { storage } from "@/lib/firebaseAdmin";
+import { db, storage } from "@/lib/firebaseAdmin";
 import { FinalizeMediaSchema, type EventScreenshot } from "@/types/communityEvents";
 import {
   buildPublicMediaUrl,
@@ -17,6 +17,15 @@ import {
 } from "../../shared";
 
 const MAX_SCREENSHOTS_PER_EVENT = 50;
+
+class MediaRouteError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 const DeleteMediaSchema = z
   .object({
@@ -129,24 +138,38 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       uploadedAt: new Date().toISOString(),
     };
 
-    const nextShots = [
-      ...existing.screenshots.filter(
-        (shot) => shot.id !== screenshot.id && shot.storagePath !== screenshot.storagePath
-      ),
-      screenshot,
-    ];
+    const currentEventTitle = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(eventRef);
+      if (!snap.exists) {
+        throw new MediaRouteError(404, "Event not found");
+      }
 
-    if (nextShots.length > MAX_SCREENSHOTS_PER_EVENT) {
-      return NextResponse.json(
-        { error: `Maximum ${MAX_SCREENSHOTS_PER_EVENT} screenshots allowed per event` },
-        { status: 400 }
+      const currentEvent = serializeCommunityEvent(
+        snap.id,
+        (snap.data() ?? {}) as Record<string, unknown>
       );
-    }
 
-    await eventRef.update({
-      screenshots: nextShots,
-      updatedBy: access.actor.uid,
-      updatedAt: nowTs,
+      const nextShots = [
+        ...currentEvent.screenshots.filter(
+          (shot) => shot.id !== screenshot.id && shot.storagePath !== screenshot.storagePath
+        ),
+        screenshot,
+      ];
+
+      if (nextShots.length > MAX_SCREENSHOTS_PER_EVENT) {
+        throw new MediaRouteError(
+          400,
+          `Maximum ${MAX_SCREENSHOTS_PER_EVENT} screenshots allowed per event`
+        );
+      }
+
+      tx.update(eventRef, {
+        screenshots: nextShots,
+        updatedBy: access.actor.uid,
+        updatedAt: nowTs,
+      });
+
+      return currentEvent.title;
     });
 
     const refreshedSnap = await eventRef.get();
@@ -161,15 +184,18 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       {
         type: "community_event",
         id: eventId,
-        label: existing.title,
+        label: currentEventTitle || existing.title,
       },
       { mediaAction: "attach_screenshot", screenshotId: screenshot.id, storagePath }
     );
 
-    revalidateEventPaths(existing.slug);
+    revalidateEventPaths(updatedEvent.slug || existing.slug);
 
     return NextResponse.json({ event: updatedEvent, url, screenshot });
   } catch (error) {
+    if (error instanceof MediaRouteError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     console.error("[admin/events/media] POST failed:", error);
     return NextResponse.json({ error: "Failed to finalize media upload" }, { status: 500 });
   }
@@ -210,19 +236,32 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
         updatedAt: nowTs,
       });
     } else {
-      const target = existing.screenshots.find((shot) => shot.id === screenshotId);
-      if (!target) {
-        return NextResponse.json({ error: "Screenshot not found" }, { status: 404 });
-      }
+      const deletedTarget = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(eventRef);
+        if (!snap.exists) {
+          throw new MediaRouteError(404, "Event not found");
+        }
 
-      await deleteStorageObjectBestEffort(target.storagePath, eventId);
+        const currentEvent = serializeCommunityEvent(
+          snap.id,
+          (snap.data() ?? {}) as Record<string, unknown>
+        );
+        const target = currentEvent.screenshots.find((shot) => shot.id === screenshotId);
+        if (!target) {
+          throw new MediaRouteError(404, "Screenshot not found");
+        }
 
-      const remainingShots = existing.screenshots.filter((shot) => shot.id !== screenshotId);
-      await eventRef.update({
-        screenshots: remainingShots,
-        updatedBy: access.actor.uid,
-        updatedAt: nowTs,
+        const remainingShots = currentEvent.screenshots.filter((shot) => shot.id !== screenshotId);
+        tx.update(eventRef, {
+          screenshots: remainingShots,
+          updatedBy: access.actor.uid,
+          updatedAt: nowTs,
+        });
+
+        return target;
       });
+
+      await deleteStorageObjectBestEffort(deletedTarget.storagePath, eventId);
     }
 
     const refreshedSnap = await eventRef.get();
@@ -237,15 +276,18 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
       {
         type: "community_event",
         id: eventId,
-        label: existing.title,
+        label: updatedEvent.title || existing.title,
       },
       { mediaAction: `delete_${kind}`, ...(screenshotId ? { screenshotId } : {}) }
     );
 
-    revalidateEventPaths(existing.slug);
+    revalidateEventPaths(updatedEvent.slug || existing.slug);
 
     return NextResponse.json({ event: updatedEvent });
   } catch (error) {
+    if (error instanceof MediaRouteError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     console.error("[admin/events/media] DELETE failed:", error);
     return NextResponse.json({ error: "Failed to remove media" }, { status: 500 });
   }

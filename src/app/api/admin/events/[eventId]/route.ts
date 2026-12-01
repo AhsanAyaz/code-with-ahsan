@@ -182,8 +182,6 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     patch.updatedBy = access.actor.uid;
     patch.updatedAt = nowTs;
 
-    await eventRef.update(patch);
-
     if (remindersReset) {
       const regSnap = await db
         .collection(REGISTRATIONS_COLLECTION)
@@ -202,6 +200,8 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
         await commitBatchUpdates(regUpdates);
       }
     }
+
+    await eventRef.update(patch);
 
     const nextTitle = data.title ?? existing.title;
     const nextDescription = data.description ?? existing.description;

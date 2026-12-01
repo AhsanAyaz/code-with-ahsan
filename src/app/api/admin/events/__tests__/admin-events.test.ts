@@ -10,14 +10,18 @@ interface MockState {
   registrations: Map<string, Record<string, unknown>>;
   storageFiles: Map<string, MockStorageEntry>;
   storageEnabled: boolean;
+  failNextBatchCommit: boolean;
   nextAutoId: number;
   writes: {
     setCount: number;
     updateCount: number;
     deleteCount: number;
     batchCommits: number;
+    transactionCount: number;
   };
 }
+
+let txQueue: Promise<unknown> = Promise.resolve();
 
 const {
   state,
@@ -33,13 +37,15 @@ const {
     events: new Map<string, Record<string, unknown>>(),
     registrations: new Map<string, Record<string, unknown>>(),
     storageFiles: new Map<string, MockStorageEntry>(),
-    storageEnabled: true,
+    storageEnabled: true as boolean,
+    failNextBatchCommit: false as boolean,
     nextAutoId: 1,
     writes: {
       setCount: 0,
       updateCount: 0,
       deleteCount: 0,
       batchCommits: 0,
+      transactionCount: 0,
     },
   } satisfies MockState,
   mockCreateWebinarCalendarEvent: vi.fn(),
@@ -274,12 +280,50 @@ vi.mock("@/lib/firebaseAdmin", () => ({
           ops.push(() => ref.delete());
         },
         async commit() {
+          if (state.failNextBatchCommit) {
+            state.failNextBatchCommit = false;
+            throw new Error("Simulated batch commit failure");
+          }
           state.writes.batchCommits += 1;
           for (const op of ops) {
             await op();
           }
         },
       };
+    },
+    runTransaction<T>(
+      fn: (tx: {
+        get: (
+          ref: ReturnType<typeof makeDocRef>
+        ) => ReturnType<ReturnType<typeof makeDocRef>["get"]>;
+        update: (ref: ReturnType<typeof makeDocRef>, patch: Record<string, unknown>) => void;
+        set: (ref: ReturnType<typeof makeDocRef>, data: Record<string, unknown>) => void;
+        delete: (ref: ReturnType<typeof makeDocRef>) => void;
+      }) => Promise<T>
+    ): Promise<T> {
+      const run = txQueue.then(async () => {
+        state.writes.transactionCount += 1;
+        const bufferedWrites: Array<() => Promise<void>> = [];
+        const tx = {
+          get: (ref: ReturnType<typeof makeDocRef>) => ref.get(),
+          update: (ref: ReturnType<typeof makeDocRef>, patch: Record<string, unknown>) => {
+            bufferedWrites.push(() => ref.update(patch));
+          },
+          set: (ref: ReturnType<typeof makeDocRef>, data: Record<string, unknown>) => {
+            bufferedWrites.push(() => ref.set(data));
+          },
+          delete: (ref: ReturnType<typeof makeDocRef>) => {
+            bufferedWrites.push(() => ref.delete());
+          },
+        };
+        const result = await fn(tx);
+        for (const write of bufferedWrites) {
+          await write();
+        }
+        return result;
+      });
+      txQueue = run.catch(() => undefined);
+      return run;
     },
   },
   get storage() {
@@ -423,8 +467,16 @@ beforeEach(() => {
   state.registrations.clear();
   state.storageFiles.clear();
   state.storageEnabled = true;
+  state.failNextBatchCommit = false;
   state.nextAutoId = 1;
-  state.writes = { setCount: 0, updateCount: 0, deleteCount: 0, batchCommits: 0 };
+  state.writes = {
+    setCount: 0,
+    updateCount: 0,
+    deleteCount: 0,
+    batchCommits: 0,
+    transactionCount: 0,
+  };
+  txQueue = Promise.resolve();
   actAs("admin");
 
   mockCreateWebinarCalendarEvent.mockResolvedValue({
@@ -630,6 +682,54 @@ describe("GET, PATCH, DELETE /api/admin/events/[eventId]", () => {
     const r1 = state.registrations.get("reg-1") as { emailsSent: Record<string, unknown> };
     expect(r1.emailsSent.h24At).toBeTruthy();
     expect(state.writes.batchCommits).toBe(0);
+  });
+
+  it("PATCH does not update eventRef when registration batch reset fails, allowing safe retry", async () => {
+    const originalStart = new Date("2026-12-20T15:00:00.000Z");
+    const sentAt = makeFakeTimestamp(new Date("2026-12-19T15:00:00.000Z"));
+    seedEvent("ev-retry", {
+      status: "published",
+      startAt: makeFakeTimestamp(originalStart),
+      endAt: makeFakeTimestamp(new Date("2026-12-20T16:00:00.000Z")),
+      remindersSent: { h24At: sentAt, h1At: sentAt },
+    });
+    seedRegistration("reg-1", "ev-retry", {
+      emailsSent: { confirmationAt: sentAt, h24At: sentAt, h1At: sentAt },
+    });
+
+    state.failNextBatchCommit = true;
+    const failedRes = await patchEventPATCH(
+      makeRequest("http://localhost/api/admin/events/ev-retry", "PATCH", {
+        startAt: "2026-12-20T18:00:00.000Z",
+      }),
+      eventParams("ev-retry")
+    );
+
+    expect(failedRes.status).toBe(500);
+    expect(state.writes.updateCount).toBe(0);
+    const unchangedEvent = state.events.get("ev-retry") as {
+      startAt: { toDate: () => Date };
+      remindersSent: Record<string, unknown>;
+    };
+    expect(unchangedEvent.startAt.toDate().toISOString()).toBe(originalStart.toISOString());
+    expect(unchangedEvent.remindersSent.h24At).toBeTruthy();
+
+    const retryRes = await patchEventPATCH(
+      makeRequest("http://localhost/api/admin/events/ev-retry", "PATCH", {
+        startAt: "2026-12-20T18:00:00.000Z",
+      }),
+      eventParams("ev-retry")
+    );
+
+    expect(retryRes.status).toBe(200);
+    const retryJson = await retryRes.json();
+    expect(retryJson.remindersReset).toBe(true);
+    expect(retryJson.event.startAt).toBe("2026-12-20T18:00:00.000Z");
+    expect(retryJson.event.remindersSent.h24At).toBeNull();
+    expect(retryJson.event.remindersSent.h1At).toBeNull();
+    const regAfter = state.registrations.get("reg-1") as { emailsSent: Record<string, unknown> };
+    expect(regAfter.emailsSent.h24At).toBeNull();
+    expect(regAfter.emailsSent.h1At).toBeNull();
   });
 
   it("PATCH attempting to set status='cancelled' on a published event returns 400 directing to /cancel", async () => {
@@ -964,8 +1064,73 @@ describe("Media signed upload URL & finalization routes", () => {
     const delJson = await delRes.json();
     expect(delJson.event.screenshots).toHaveLength(0);
     expect(state.storageFiles.has(shotPath)).toBe(false);
+    expect(state.writes.transactionCount).toBe(2);
     expect(mockRevalidatePath).toHaveBeenCalledWith("/events");
     expect(mockRevalidatePath).toHaveBeenCalledWith("/events/webinar-ev-media");
+  });
+
+  it("uses db.runTransaction so concurrent screenshot finalizations and deletions do not lose updates", async () => {
+    seedEvent("ev-concurrent");
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("FIREBASE_STORAGE_EMULATOR_HOST", "");
+
+    const shotAPath = "community-events/ev-concurrent/shot-a.png";
+    const shotBPath = "community-events/ev-concurrent/shot-b.png";
+    state.storageFiles.set(shotAPath, { exists: true });
+    state.storageFiles.set(shotBPath, { exists: true });
+
+    const [resA, resB] = await Promise.all([
+      finalizeMediaPOST(
+        makeRequest("http://localhost/api/admin/events/ev-concurrent/media", "POST", {
+          kind: "screenshot",
+          storagePath: shotAPath,
+          assetId: "shot-a",
+        }),
+        eventParams("ev-concurrent")
+      ),
+      finalizeMediaPOST(
+        makeRequest("http://localhost/api/admin/events/ev-concurrent/media", "POST", {
+          kind: "screenshot",
+          storagePath: shotBPath,
+          assetId: "shot-b",
+        }),
+        eventParams("ev-concurrent")
+      ),
+    ]);
+
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+    expect(state.writes.transactionCount).toBe(2);
+
+    const storedAfterFinalize = state.events.get("ev-concurrent") as {
+      screenshots: Array<{ id: string }>;
+    };
+    expect(storedAfterFinalize.screenshots.map((s) => s.id).sort()).toEqual(["shot-a", "shot-b"]);
+
+    const delMissing = await deleteMediaDELETE(
+      makeRequest("http://localhost/api/admin/events/ev-concurrent/media", "DELETE", {
+        kind: "screenshot",
+        screenshotId: "non-existent",
+      }),
+      eventParams("ev-concurrent")
+    );
+    expect(delMissing.status).toBe(404);
+    expect(state.storageFiles.has(shotAPath)).toBe(true);
+    expect(state.storageFiles.has(shotBPath)).toBe(true);
+
+    const delA = await deleteMediaDELETE(
+      makeRequest("http://localhost/api/admin/events/ev-concurrent/media", "DELETE", {
+        kind: "screenshot",
+        screenshotId: "shot-a",
+      }),
+      eventParams("ev-concurrent")
+    );
+    expect(delA.status).toBe(200);
+    const delAJson = await delA.json();
+    expect(delAJson.event.screenshots.map((s: { id: string }) => s.id)).toEqual(["shot-b"]);
+    expect(state.storageFiles.has(shotAPath)).toBe(false);
+    expect(state.storageFiles.has(shotBPath)).toBe(true);
+    expect(state.writes.transactionCount).toBe(4);
   });
 });
 
