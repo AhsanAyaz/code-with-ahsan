@@ -33,6 +33,7 @@ describe("targetHref", () => {
   it("links targets with an obvious page", () => {
     expect(targetHref({ type: "project", id: "p1" })).toBe("/projects/p1");
     expect(targetHref({ type: "ambassador", id: "u1" })).toBe("/admin/ambassadors/members/u1");
+    expect(targetHref({ type: "community_event", id: "evt1" })).toBe("/admin/events/manage/evt1");
   });
 
   it("returns null otherwise", () => {
