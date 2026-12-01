@@ -120,6 +120,7 @@ describe("event email templates", () => {
         "https://codewithahsan.dev/events/ai-agents-webinar/join?t=join_tok_1"
       );
       expect(unfoldedIcs).not.toContain(SECRET_MEET_LINK);
+      expect(unfoldedIcs).not.toContain("host@codewithahsan.dev");
 
       // HTML checks
       expect(html).toContain(
@@ -132,6 +133,7 @@ describe("event email templates", () => {
         "https://codewithahsan.dev/events/ai-agents-webinar/rsvp?t=rsvp_tok_1&amp;choice=declined"
       );
       expect(html).not.toContain(SECRET_MEET_LINK);
+      expect(html).not.toContain("host@codewithahsan.dev");
       expect(html).toContain("Code with Ahsan Events");
       expect(html).not.toMatch(/mentorship/i);
 

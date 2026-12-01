@@ -185,7 +185,6 @@ export async function sendEventConfirmationEmail(
     startAt,
     endAt,
     locationUrl: urls.joinUrl,
-    organizerEmail: event.hostCalendarEmail ?? undefined,
     method: "REQUEST",
   });
 
