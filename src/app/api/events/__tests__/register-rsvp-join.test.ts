@@ -537,10 +537,101 @@ describe("Task 5: Public Registration, Bot-Safe RSVP & Tracked Join Flows", () =
         { params: Promise.resolve({ slug: "ai-agents-live" }) }
       );
       expect(bestEffortRes.status).toBe(200);
-      expect(
-        state.registrations.has(registrationDocId("evt_1", "resilient@example.com"))
-      ).toBe(true);
+      const regId = registrationDocId("evt_1", "resilient@example.com");
+      const afterThrow = state.registrations.get(regId) as unknown as EventRegistrationDoc;
+      expect(afterThrow).toBeDefined();
+      expect(afterThrow.emailsSent.confirmationAt ?? null).toBeNull();
+
+      // Returning false also leaves confirmationAt unstamped so immediate retry resends
+      mockSendConfirmationEmail.mockResolvedValueOnce(false);
+      const retryFalseRes = await registerPost(
+        makePostRequest("/api/events/ai-agents-live/register", {
+          name: "Resilient User",
+          email: "resilient@example.com",
+        }),
+        { params: Promise.resolve({ slug: "ai-agents-live" }) }
+      );
+      expect(retryFalseRes.status).toBe(200);
+      expect(mockSendConfirmationEmail).toHaveBeenCalledTimes(2);
+      const afterFalse = state.registrations.get(regId) as unknown as EventRegistrationDoc;
+      expect(afterFalse.emailsSent.confirmationAt ?? null).toBeNull();
+
+      // Successful immediate retry sends and stamps confirmationAt
+      mockSendConfirmationEmail.mockResolvedValueOnce(true);
+      const retryOkRes = await registerPost(
+        makePostRequest("/api/events/ai-agents-live/register", {
+          name: "Resilient User",
+          email: "resilient@example.com",
+        }),
+        { params: Promise.resolve({ slug: "ai-agents-live" }) }
+      );
+      expect(retryOkRes.status).toBe(200);
+      expect(mockSendConfirmationEmail).toHaveBeenCalledTimes(3);
+      const afterSuccess = state.registrations.get(regId) as unknown as EventRegistrationDoc;
+      expect(timestampToDate(afterSuccess.emailsSent.confirmationAt)).not.toBeNull();
+
+      // Subsequent submit within 5 min is now throttled
+      const throttledRes = await registerPost(
+        makePostRequest("/api/events/ai-agents-live/register", {
+          name: "Resilient User",
+          email: "resilient@example.com",
+        }),
+        { params: Promise.resolve({ slug: "ai-agents-live" }) }
+      );
+      expect(throttledRes.status).toBe(200);
+      expect(mockSendConfirmationEmail).toHaveBeenCalledTimes(3);
       warnSpy.mockRestore();
+    });
+
+    it("links uid only when authenticated email matches registration email (blocks cross-email uid attachment)", async () => {
+      seedEvent();
+      mockVerifyAuth.mockResolvedValue({
+        uid: "attacker_uid_1",
+        email: "attacker@example.com",
+      });
+
+      // New registration with mismatched email must NOT attach attacker's uid
+      const newMismatchRes = await registerPost(
+        makePostRequest(
+          "/api/events/ai-agents-live/register",
+          { name: "Victim User", email: "victim@example.com" },
+          { Authorization: "Bearer valid-attacker-token" }
+        ),
+        { params: Promise.resolve({ slug: "ai-agents-live" }) }
+      );
+      expect(newMismatchRes.status).toBe(200);
+      const victimRegId = registrationDocId("evt_1", "victim@example.com");
+      expect((state.registrations.get(victimRegId) as unknown as EventRegistrationDoc).uid).toBeNull();
+
+      // Re-submitting existing unlinked registration while signed in as different user must NOT attach uid
+      const existingMismatchRes = await registerPost(
+        makePostRequest(
+          "/api/events/ai-agents-live/register",
+          { name: "Victim User", email: "victim@example.com" },
+          { Authorization: "Bearer valid-attacker-token" }
+        ),
+        { params: Promise.resolve({ slug: "ai-agents-live" }) }
+      );
+      expect(existingMismatchRes.status).toBe(200);
+      expect((state.registrations.get(victimRegId) as unknown as EventRegistrationDoc).uid).toBeNull();
+
+      // Signed-in user with matching email (case/whitespace variant) DOES link uid onto existing unlinked doc
+      mockVerifyAuth.mockResolvedValue({
+        uid: "victim_uid_real",
+        email: "Victim@Example.com",
+      });
+      const matchingRes = await registerPost(
+        makePostRequest(
+          "/api/events/ai-agents-live/register",
+          { name: "Victim User", email: " victim@example.com " },
+          { Authorization: "Bearer valid-victim-token" }
+        ),
+        { params: Promise.resolve({ slug: "ai-agents-live" }) }
+      );
+      expect(matchingRes.status).toBe(200);
+      expect((state.registrations.get(victimRegId) as unknown as EventRegistrationDoc).uid).toBe(
+        "victim_uid_real"
+      );
     });
 
     it("returns 404 when event is draft, registration is disabled, or event has ended, and 429 on IP rate limit with sliding expiry", async () => {

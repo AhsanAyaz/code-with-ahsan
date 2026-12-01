@@ -92,7 +92,13 @@ export async function POST(
   }
 
   const authContext = await verifyAuth(request);
-  const authUid = authContext?.uid ?? null;
+  const normalizedEmail = normalizeEmail(parsed.data.email);
+  const matchingAuthUid =
+    authContext?.uid &&
+    authContext.email &&
+    normalizeEmail(authContext.email) === normalizedEmail
+      ? authContext.uid
+      : null;
 
   try {
     const eventQuerySnap = await db
@@ -111,7 +117,6 @@ export async function POST(
     const eventRef = preferredDoc.ref;
     const now = new Date();
     const nowTs = Timestamp.fromDate(now);
-    const normalizedEmail = normalizeEmail(parsed.data.email);
     const speakerQuestion = parsed.data.answers?.speakerQuestion?.trim();
 
     const txResult = await db.runTransaction(async (tx) => {
@@ -159,7 +164,7 @@ export async function POST(
           eventSlug: eventData.slug,
           name: parsed.data.name,
           email: normalizedEmail,
-          uid: authUid,
+          uid: matchingAuthUid,
           answers: speakerQuestion ? { speakerQuestion } : {},
           rsvpStatus: "registered",
           rsvpUpdatedAt: null,
@@ -169,9 +174,7 @@ export async function POST(
           firstJoinedAt: null,
           lastJoinedAt: null,
           joinClickCount: 0,
-          emailsSent: {
-            confirmationAt: nowTs,
-          },
+          emailsSent: {},
           registeredAt: nowTs,
           updatedAt: nowTs,
         };
@@ -183,6 +186,7 @@ export async function POST(
         });
 
         return {
+          regRef,
           eventDoc: eventData,
           registrationDoc,
           alreadyRegistered: false,
@@ -203,9 +207,9 @@ export async function POST(
 
         const nextEmailsSent = {
           ...(existing.emailsSent ?? {}),
-          confirmationAt: nowTs,
+          confirmationAt: null,
         };
-        const nextUid = existing.uid ?? authUid;
+        const nextUid = existing.uid ?? matchingAuthUid;
         const nextAnswers = speakerQuestion
           ? { ...(existing.answers ?? {}), speakerQuestion }
           : existing.answers ?? {};
@@ -226,7 +230,7 @@ export async function POST(
           answers: nextAnswers,
           rsvpStatus: "registered",
           rsvpUpdatedAt: nowTs,
-          "emailsSent.confirmationAt": nowTs,
+          "emailsSent.confirmationAt": null,
           updatedAt: nowTs,
         });
         tx.update(eventRef, {
@@ -235,6 +239,7 @@ export async function POST(
         });
 
         return {
+          regRef,
           eventDoc: eventData,
           registrationDoc: updatedReg,
           alreadyRegistered: false,
@@ -246,28 +251,22 @@ export async function POST(
       const lastSentAt = timestampToDate(existing.emailsSent?.confirmationAt);
       const shouldSendEmail =
         !lastSentAt || now.getTime() - lastSentAt.getTime() >= RESEND_THROTTLE_MS;
-      const shouldLinkUid = !existing.uid && authUid !== null;
+      const shouldLinkUid = !existing.uid && matchingAuthUid !== null;
 
-      if (shouldSendEmail || shouldLinkUid) {
-        const regPatch: Record<string, unknown> = { updatedAt: nowTs };
-        if (shouldSendEmail) {
-          regPatch["emailsSent.confirmationAt"] = nowTs;
-        }
-        if (shouldLinkUid) {
-          regPatch.uid = authUid;
-        }
-        tx.update(regRef, regPatch);
+      if (shouldLinkUid) {
+        tx.update(regRef, {
+          uid: matchingAuthUid,
+          updatedAt: nowTs,
+        });
       }
 
       const registrationForEmail: EventRegistrationDoc = {
         ...existing,
-        uid: existing.uid ?? authUid,
-        emailsSent: shouldSendEmail
-          ? { ...(existing.emailsSent ?? {}), confirmationAt: nowTs }
-          : existing.emailsSent,
+        uid: existing.uid ?? matchingAuthUid,
       };
 
       return {
+        regRef,
         eventDoc: eventData,
         registrationDoc: registrationForEmail,
         alreadyRegistered: true,
@@ -277,8 +276,9 @@ export async function POST(
     });
 
     if (txResult.shouldSendEmail) {
+      let sent = false;
       try {
-        const sent = await sendEventConfirmationEmail(txResult.eventDoc, txResult.registrationDoc);
+        sent = await sendEventConfirmationEmail(txResult.eventDoc, txResult.registrationDoc);
         if (!sent) {
           console.warn("[events/register] Confirmation email returned false", {
             eventId: txResult.eventDoc.id,
@@ -287,6 +287,18 @@ export async function POST(
         }
       } catch (emailErr) {
         console.warn("[events/register] Confirmation email failed (best-effort):", emailErr);
+      }
+
+      if (sent) {
+        const sentAtTs = Timestamp.fromDate(new Date());
+        try {
+          await txResult.regRef.update({
+            "emailsSent.confirmationAt": sentAtTs,
+            updatedAt: sentAtTs,
+          });
+        } catch (stampErr) {
+          console.warn("[events/register] Failed to stamp emailsSent.confirmationAt:", stampErr);
+        }
       }
     }
 
