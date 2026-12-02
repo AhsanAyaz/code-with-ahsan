@@ -110,6 +110,12 @@ const nextConfig: NextConfig = {
         destination: "https://n8n.codewithahsan.dev/form/42d5787c-cba9-457e-b05e-a1116d5d1c3f",
         permanent: true,
       },
+      {
+        source: "/cloudways-dec",
+        destination:
+          "https://unified.cloudways.com/signup?id=1879418&coupon=BFCM802&data1=codewithahsan&data2=sponsorship",
+        permanent: false,
+      },
       { source: "/mas-raffle", destination: "/raffle", permanent: true },
       { source: "/admin/mas-raffle", destination: "/admin/raffle", permanent: true },
       { source: "/api/mas-raffle/:path*", destination: "/api/raffle/:path*", permanent: true },
