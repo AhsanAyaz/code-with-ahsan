@@ -350,7 +350,7 @@ export default function EventMediaUploader({
               <img
                 src={safeBannerUrl}
                 alt="Event banner preview"
-                className="w-full max-h-56 object-cover"
+                className="w-full aspect-video max-h-72 object-contain bg-base-300"
               />
             </div>
           ) : (
