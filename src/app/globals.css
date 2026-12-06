@@ -154,6 +154,51 @@
   --tw-prose-invert-links: var(--color-primary-bright);
 }
 
+/*
+ * @tailwindcss/forms paints a white checkmark SVG background-image on all
+ * checked checkboxes, which bleeds into daisyUI `.toggle` switches.
+ */
+input.toggle[type="checkbox"]:checked,
+input.toggle[type="checkbox"]:checked:hover,
+input.toggle[type="checkbox"]:checked:focus {
+  background-image: none;
+}
+
+/*
+ * @tailwindcss/forms overrides padding/border/font-size/line-height on
+ * `<textarea>`, misaligning @uiw/react-md-editor's transparent textarea
+ * overlay against its syntax-highlighted `<pre>`, and React controlled
+ * textareas match `:empty` (which mdeditor.css turns opaque).
+ */
+.w-md-editor textarea.w-md-editor-text-input,
+.w-md-editor textarea.w-md-editor-text-input:empty {
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  font-size: 14px !important;
+  line-height: 18px !important;
+  -webkit-text-fill-color: transparent !important;
+  caret-color: var(--color-fg-default, #e5e7eb) !important;
+}
+
+.w-md-editor textarea.w-md-editor-text-input::placeholder {
+  -webkit-text-fill-color: var(--color-fg-muted, #8b949e) !important;
+}
+
+.w-md-editor textarea.w-md-editor-text-input:focus {
+  outline: none !important;
+  box-shadow: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+}
+
+.w-md-editor .w-md-editor-text-pre > code {
+  font-size: 14px !important;
+  line-height: 18px !important;
+}
+
 @import "../css/prism.css";
 @import "../css/layout.css";
 @import "../css/tailwind.css";
