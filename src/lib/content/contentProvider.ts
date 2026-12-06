@@ -8,6 +8,11 @@ import {
   getLocalEvents,
   getLocalPostBySlug,
 } from "@/lib/content/localContent";
+import {
+  getPublicFirestoreEventBySlug,
+  getPublicFirestoreEvents,
+  publicCommunityEventToEventContent,
+} from "@/lib/events/store";
 
 type ProviderMode = "local" | "strapi" | "dual";
 
@@ -190,9 +195,33 @@ export async function getBanners(): Promise<BannerContent[]> {
 }
 
 export async function getEvents(): Promise<EventContent[]> {
-  return getLocalEvents();
+  const [firestoreEvents, localEvents] = await Promise.all([
+    getPublicFirestoreEvents(),
+    Promise.resolve(getLocalEvents()),
+  ]);
+
+  const mergedBySlug = new Map<string, EventContent>();
+  for (const local of localEvents) {
+    mergedBySlug.set(local.slug, local);
+  }
+  for (const fsEvent of firestoreEvents) {
+    mergedBySlug.set(fsEvent.slug, publicCommunityEventToEventContent(fsEvent));
+  }
+
+  return Array.from(mergedBySlug.values()).sort((a, b) => {
+    const timeA = new Date(a.date).getTime();
+    const timeB = new Date(b.date).getTime();
+    const safeA = Number.isNaN(timeA) ? 0 : timeA;
+    const safeB = Number.isNaN(timeB) ? 0 : timeB;
+    if (safeB !== safeA) return safeB - safeA;
+    return (b.visibilityOrder ?? 0) - (a.visibilityOrder ?? 0);
+  });
 }
 
 export async function getEventBySlug(slug: string): Promise<EventContent | null> {
+  const firestoreEvent = await getPublicFirestoreEventBySlug(slug);
+  if (firestoreEvent) {
+    return publicCommunityEventToEventContent(firestoreEvent);
+  }
   return getLocalEventBySlug(slug);
 }

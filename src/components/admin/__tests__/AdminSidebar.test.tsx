@@ -18,7 +18,7 @@ vi.mock("@/hooks/useStreamerMode", () => ({
   useStreamerMode: () => ({ isStreamerMode: false, toggleStreamerMode: () => {} }),
 }));
 
-import { AdminSidebarContent, ADMIN_NAV } from "../AdminSidebar";
+import { AdminSidebarContent, ADMIN_NAV, isActive } from "../AdminSidebar";
 
 function render(role: AdminRole) {
   state.role = role;
@@ -58,5 +58,17 @@ describe("AdminSidebar", () => {
     // Moderator pages stay.
     expect(html).toContain('href="/admin/projects"');
     expect(html).toContain('href="/admin/raffle"');
+    expect(html).toContain('href="/admin/events"');
+  });
+
+  it("highlights Events on /admin/events, /admin/events/new, and /admin/events/manage/* while keeping /admin/events/email for Email Blasts", () => {
+    const eventsItem = ADMIN_NAV.flatMap((s) => s.items).find((i) => i.href === "/admin/events");
+    expect(eventsItem?.action).toBe("events.read");
+
+    expect(isActive("/admin/events", "/admin/events", eventsItem?.exact)).toBe(true);
+    expect(isActive("/admin/events/new", "/admin/events", eventsItem?.exact)).toBe(true);
+    expect(isActive("/admin/events/manage/evt123", "/admin/events", eventsItem?.exact)).toBe(true);
+    expect(isActive("/admin/events/email", "/admin/events", eventsItem?.exact)).toBe(false);
+    expect(isActive("/admin/events/email", "/admin/events/email")).toBe(true);
   });
 });

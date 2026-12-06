@@ -96,6 +96,15 @@ export const ADMIN_ACTIONS = {
   "events.winners.edit": "moderator", // PUT
   "events.winners.delete": "admin", // DELETE
 
+  // ─── Community events & webinars (admin/events/**) ───────────────────
+  "events.read": "moderator", // GET list, GET [eventId]
+  "events.create": "moderator", // POST /api/admin/events
+  "events.update": "moderator", // PATCH [eventId], meet, media
+  "events.registrations.read": "moderator", // GET [eventId]/registrations
+  "events.emails.send": "admin", // POST [eventId]/emails
+  "events.cancel": "admin", // POST [eventId]/cancel
+  "events.delete": "admin", // DELETE [eventId]
+
   // ─── Raffle (raffle/entries/count, raffle/spin) ───────────────────────
   "raffle.entries.read": "moderator", // entries/count GET
   "raffle.spin": "moderator", // spin POST

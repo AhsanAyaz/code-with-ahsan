@@ -86,6 +86,8 @@ export function targetHref(target: { type: string; id: string } | null): string 
       return `/admin/ambassadors/members/${id}`;
     case "event_winners":
       return `/admin/events/${id}`;
+    case "community_event":
+      return `/admin/events/manage/${id}`;
     default:
       return null;
   }

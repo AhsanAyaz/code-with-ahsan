@@ -1,3 +1,5 @@
+import type { EventRecording, EventScreenshot } from "./communityEvents";
+
 export interface ContentResource {
   label: string;
   url: string;
@@ -96,4 +98,15 @@ export interface EventContent {
   status: EventStatus;
   visibilityOrder?: number;
   body: string; // MDX content (markdown only)
+  source?: "firestore" | "mdx";
+  startAt?: string | null;
+  endAt?: string | null;
+  timezone?: string | null;
+  registrationEnabled?: boolean;
+  capacity?: number | null;
+  spotsRemaining?: number | null;
+  recapSummaryMarkdown?: string | null;
+  screenshots?: EventScreenshot[];
+  recordingUrls?: EventRecording[];
+  audienceMeterFeedbackUrl?: string | null;
 }

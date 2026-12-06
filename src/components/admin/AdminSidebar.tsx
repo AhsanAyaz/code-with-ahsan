@@ -33,7 +33,7 @@ export const ADMIN_NAV: NavSection[] = [
       { label: "Projects", href: "/admin/projects", action: "projects.read" },
       { label: "Roadmaps", href: "/admin/roadmaps", action: "roadmaps.read" },
       { label: "Courses", href: "/admin/courses", action: "courses.read" },
-      { label: "Events", href: "/admin/events", action: "events.winners.read", exact: true },
+      { label: "Events", href: "/admin/events", action: "events.read" },
       { label: "Challenges", href: "/admin/challenges", action: "challenges.read" },
     ],
   },
@@ -71,10 +71,19 @@ export const ADMIN_NAV: NavSection[] = [
   },
 ];
 
-function isActive(pathname: string, href: string, exact?: boolean) {
+export function isActive(pathname: string, href: string, exact?: boolean) {
   if (exact) return pathname === href;
   // Avoid /admin/ambassadors matching /admin/ambassadors/members etc. for the top entry
   if (href === "/admin/ambassadors") return pathname === href || pathname === "/admin/ambassadors/";
+  // Avoid /admin/events matching /admin/events/email (Email Blasts under Tools)
+  if (href === "/admin/events") {
+    return (
+      pathname === "/admin/events" ||
+      (pathname.startsWith("/admin/events/") &&
+        pathname !== "/admin/events/email" &&
+        !pathname.startsWith("/admin/events/email/"))
+    );
+  }
   return pathname.startsWith(href);
 }
 
