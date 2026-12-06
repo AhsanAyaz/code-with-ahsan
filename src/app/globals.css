@@ -166,13 +166,14 @@ input.toggle[type="checkbox"]:checked:focus {
 
 /*
  * @tailwindcss/forms overrides padding/border/font-size/line-height on
- * `<textarea>`, misaligning @uiw/react-md-editor's transparent textarea
- * overlay against its syntax-highlighted `<pre>`, and React controlled
- * textareas match `:empty` (which mdeditor.css turns opaque).
+ * `<textarea>`, React controlled textareas match `:empty` (turning the
+ * overlay opaque), and src/css/prism.css styles rehype-prism-plus's
+ * `.code-line` (`display: block; pl-4; -mx-4; border-l-4`) which doubles
+ * every newline and breaks cursor alignment inside @uiw/react-md-editor.
  */
 .w-md-editor textarea.w-md-editor-text-input,
 .w-md-editor textarea.w-md-editor-text-input:empty {
-  padding: 0 !important;
+  padding: inherit !important;
   margin: 0 !important;
   border: 0 !important;
   background: transparent !important;
@@ -197,6 +198,15 @@ input.toggle[type="checkbox"]:checked:focus {
 .w-md-editor .w-md-editor-text-pre > code {
   font-size: 14px !important;
   line-height: 18px !important;
+  float: none !important;
+  min-width: 0 !important;
+}
+
+.w-md-editor .w-md-editor-text-pre .code-line {
+  display: inline !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
 }
 
 @import "../css/prism.css";
