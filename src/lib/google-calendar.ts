@@ -262,23 +262,37 @@ function extractMeetLink(data: CalendarEventResponseData | undefined): string | 
 }
 
 /**
+ * Resolve the canonical webinar owner email whose Google Calendar & Meet
+ * license (recording, participant limits, Gemini AI summaries) should host
+ * all community webinars.
+ */
+export function getWebinarHostCalendarEmail(): string {
+  return (
+    process.env.WEBINAR_HOST_CALENDAR_EMAIL?.trim() ||
+    process.env.ADMIN_EMAIL?.trim() ||
+    "ahsan.ubitian@gmail.com"
+  );
+}
+
+/**
  * Resolve the canonical host (admin) Google Calendar OAuth2 client.
  *
  * Lookup order:
  * 1. `mentorship_profiles` matching `adminEmail` with a stored refresh token.
- * 2. `mentorship_profiles` with `isAdmin == true` and a stored refresh token.
+ * 2. Unless `options.strictEmail` is true: `mentorship_profiles` with `isAdmin == true` and a stored refresh token.
  * 3. Development + Firestore emulator ONLY: any profile with `googleCalendarConnected == true`.
  *
  * Returns `null` when no canonical host calendar is connected.
  */
 export async function getAdminCalendarClient(
-  adminEmail: string = process.env.ADMIN_EMAIL || "ahsan.ubitian@gmail.com"
+  adminEmail: string = process.env.ADMIN_EMAIL || "ahsan.ubitian@gmail.com",
+  options?: { strictEmail?: boolean }
 ): Promise<{ authClient: OAuth2Client; hostCalendarEmail: string } | null> {
   try {
     let mentorId: string | null = null;
     let hostCalendarEmail: string | null = null;
 
-    // 1. Try matching by canonical admin email
+    // 1. Try matching by canonical host email
     const emailQuery = await db
       .collection("mentorship_profiles")
       .where("email", "==", adminEmail)
@@ -291,8 +305,9 @@ export async function getAdminCalendarClient(
       hostCalendarEmail = data.email || adminEmail;
     }
 
-    // 2. Try matching by isAdmin flag
-    if (!mentorId) {
+    // 2. Try matching by isAdmin flag (skipped when strictEmail is true so webinars
+    // never fall back to another admin's personal Gmail without Workspace Meet features)
+    if (!mentorId && !options?.strictEmail) {
       const adminQuery = await db
         .collection("mentorship_profiles")
         .where("isAdmin", "==", true)
@@ -455,7 +470,8 @@ export async function createWebinarCalendarEvent(
   hostCalendarEmail: string | null;
 }> {
   try {
-    const adminClient = await getAdminCalendarClient(adminEmail);
+    const targetEmail = adminEmail?.trim() || getWebinarHostCalendarEmail();
+    const adminClient = await getAdminCalendarClient(targetEmail, { strictEmail: true });
     if (!adminClient) {
       return {
         calendarEventId: null,
@@ -555,7 +571,8 @@ export async function updateWebinarCalendarEvent(
   }
 
   try {
-    const adminClient = await getAdminCalendarClient(adminEmail);
+    const targetEmail = adminEmail?.trim() || getWebinarHostCalendarEmail();
+    const adminClient = await getAdminCalendarClient(targetEmail, { strictEmail: true });
     if (!adminClient) {
       logger.info("Cannot update webinar calendar event - calendar not connected", {
         calendarEventId: trimmedEventId,
@@ -611,7 +628,8 @@ export async function deleteWebinarCalendarEvent(
   }
 
   try {
-    const adminClient = await getAdminCalendarClient(adminEmail);
+    const targetEmail = adminEmail?.trim() || getWebinarHostCalendarEmail();
+    const adminClient = await getAdminCalendarClient(targetEmail, { strictEmail: true });
     if (!adminClient) {
       logger.info("Cannot delete webinar calendar event - calendar not connected", {
         calendarEventId: trimmedEventId,

@@ -289,7 +289,10 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
     await deleteEventStorageFolderBestEffort(eventId, knownPaths);
 
     if (!skipCalendarDelete && existing.googleCalendarEventId) {
-      await deleteWebinarCalendarEvent(existing.googleCalendarEventId);
+      await deleteWebinarCalendarEvent(
+        existing.googleCalendarEventId,
+        existing.hostCalendarEmail || undefined
+      );
     }
 
     await eventRef.delete();

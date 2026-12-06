@@ -551,6 +551,91 @@ describe("google-calendar webinar helpers", () => {
     });
   });
 
+  describe("strict webinar host calendar isolation", () => {
+    it("does NOT fall back to another isAdmin profile when the owner calendar is disconnected", async () => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("FIRESTORE_EMULATOR_HOST", "");
+      vi.stubEnv("ADMIN_EMAIL", "ahsan.ubitian@gmail.com");
+      vi.stubEnv("WEBINAR_HOST_CALENDAR_EMAIL", "");
+
+      mockProfiles.push(
+        {
+          id: "ahsan-doc",
+          uid: "ahsan-uid",
+          email: "ahsan.ubitian@gmail.com",
+          isAdmin: true,
+          googleCalendarConnected: false,
+        },
+        {
+          id: "other-admin-doc",
+          uid: "other-admin-uid",
+          email: "other-admin@gmail.com",
+          isAdmin: true,
+          googleCalendarConnected: true,
+          googleCalendarRefreshToken: encryptTestToken("other-admin-token"),
+        }
+      );
+
+      const result = await createWebinarCalendarEvent({
+        eventId: "evt-strict-1",
+        title: "Strict Host Webinar",
+        description: "Must not use another admin's calendar",
+        startAt: new Date("2026-12-20T14:00:00.000Z"),
+        endAt: new Date("2026-12-20T15:00:00.000Z"),
+        timezone: "UTC",
+      });
+
+      expect(result).toEqual({
+        calendarEventId: null,
+        meetLink: null,
+        hostCalendarEmail: null,
+      });
+      expect(mockWhereSpy).not.toHaveBeenCalledWith("isAdmin", "==", true);
+      expect(mockEventsInsert).not.toHaveBeenCalled();
+    });
+
+    it("prefers WEBINAR_HOST_CALENDAR_EMAIL over ADMIN_EMAIL when configured", async () => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("FIRESTORE_EMULATOR_HOST", "");
+      vi.stubEnv("ADMIN_EMAIL", "ahsan.ubitian@gmail.com");
+      vi.stubEnv("WEBINAR_HOST_CALENDAR_EMAIL", "ahsan@codewithahsan.dev");
+
+      mockProfiles.push({
+        id: "workspace-doc",
+        uid: "workspace-uid",
+        email: "ahsan@codewithahsan.dev",
+        isAdmin: true,
+        googleCalendarConnected: true,
+        googleCalendarRefreshToken: encryptTestToken("workspace-token"),
+      });
+
+      mockEventsInsert.mockResolvedValueOnce({
+        data: {
+          id: "gcal-ws-1",
+          hangoutLink: "https://meet.google.com/wrk-spac-e12",
+        },
+      });
+
+      const result = await createWebinarCalendarEvent({
+        eventId: "evt-ws-1",
+        title: "Workspace Webinar",
+        description: "Uses dedicated Workspace calendar",
+        startAt: new Date("2026-12-20T14:00:00.000Z"),
+        endAt: new Date("2026-12-20T15:00:00.000Z"),
+        timezone: "UTC",
+      });
+
+      expect(result).toEqual({
+        calendarEventId: "gcal-ws-1",
+        meetLink: "https://meet.google.com/wrk-spac-e12",
+        hostCalendarEmail: "ahsan@codewithahsan.dev",
+      });
+      expect(mockSetCredentials).toHaveBeenCalledWith({
+        refresh_token: "workspace-token",
+      });
+    });
+  });
+
   describe("createConsultingCalendarEvent (reusing getAdminCalendarClient)", () => {
     it("creates consulting event via canonical host lookup", async () => {
       mockProfiles.push({
