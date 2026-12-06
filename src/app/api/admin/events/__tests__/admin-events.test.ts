@@ -859,7 +859,10 @@ describe("GET, PATCH, DELETE /api/admin/events/[eventId]", () => {
     expect(state.registrations.has("reg-a")).toBe(false);
     expect(state.registrations.has("reg-b")).toBe(false);
     expect(state.registrations.has("reg-keep")).toBe(true);
-    expect(mockDeleteWebinarCalendarEvent).toHaveBeenCalledWith("cal-del-1");
+    expect(mockDeleteWebinarCalendarEvent).toHaveBeenCalledWith(
+      "cal-del-1",
+      "ahsan.ubitian@gmail.com"
+    );
     expect(mockDeleteFiles).toHaveBeenCalledWith({ prefix: "community-events/ev-del/" });
     expect(logAdminActionMock).toHaveBeenCalledWith(
       expect.objectContaining({ role: "admin" }),
@@ -913,7 +916,8 @@ describe("POST /api/admin/events/[eventId]/meet", () => {
     expect(res.status).toBe(200);
     expect(mockUpdateWebinarCalendarEvent).toHaveBeenCalledWith(
       "cal-existing",
-      expect.objectContaining({ title: "Webinar ev-sync" })
+      expect.objectContaining({ title: "Webinar ev-sync" }),
+      "ahsan.ubitian@gmail.com"
     );
   });
 });
@@ -957,7 +961,10 @@ describe("POST /api/admin/events/[eventId]/cancel", () => {
     expect(json.event.status).toBe("cancelled");
     expect(json.event.registrationEnabled).toBe(false);
     expect(json.event.googleCalendarEventId).toBeNull();
-    expect(mockDeleteWebinarCalendarEvent).toHaveBeenCalledWith("cal-cancel-1");
+    expect(mockDeleteWebinarCalendarEvent).toHaveBeenCalledWith(
+      "cal-cancel-1",
+      "ahsan.ubitian@gmail.com"
+    );
     expect(mockSendEventEmailCampaign).toHaveBeenCalledWith("ev-cancel", "cancellation", {
       reason: "Speaker ill",
     });

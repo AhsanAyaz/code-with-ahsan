@@ -43,7 +43,10 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   try {
     let calendarDeleted = false;
     if (deleteCalendarEvent && existing.googleCalendarEventId) {
-      calendarDeleted = await deleteWebinarCalendarEvent(existing.googleCalendarEventId);
+      calendarDeleted = await deleteWebinarCalendarEvent(
+        existing.googleCalendarEventId,
+        existing.hostCalendarEmail || undefined
+      );
     }
 
     await eventRef.update({

@@ -100,13 +100,17 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         );
       }
 
-      const synced = await updateWebinarCalendarEvent(calendarEventId, {
-        title: existing.title,
-        description: existing.description || existing.title,
-        startAt,
-        endAt,
-        timezone: existing.timezone || "UTC",
-      });
+      const synced = await updateWebinarCalendarEvent(
+        calendarEventId,
+        {
+          title: existing.title,
+          description: existing.description || existing.title,
+          startAt,
+          endAt,
+          timezone: existing.timezone || "UTC",
+        },
+        existing.hostCalendarEmail || undefined
+      );
 
       if (!synced) {
         return NextResponse.json(
