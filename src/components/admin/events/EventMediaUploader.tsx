@@ -425,13 +425,13 @@ export default function EventMediaUploader({
                     key={shot.id}
                     className="card bg-base-100 border border-base-300 overflow-hidden"
                   >
-                    <figure className="bg-base-300 h-36 overflow-hidden">
+                    <figure className="bg-base-300 aspect-video overflow-hidden">
                       {isSafePublicUrl(shot.url, true) ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={shot.url}
                           alt={shot.caption || "Event screenshot"}
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-contain"
                         />
                       ) : (
                         <div className="text-xs text-base-content/40 p-4">Invalid image URL</div>

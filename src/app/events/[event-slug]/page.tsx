@@ -264,13 +264,20 @@ export default async function EventDetailPage({ params }: PageProps) {
                       key={shot.id}
                       className="overflow-hidden rounded-lg border border-base-300 bg-base-200"
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={shot.url}
-                        alt={shot.caption || `${event.title} highlight`}
-                        className="w-full h-56 object-cover"
-                        loading="lazy"
-                      />
+                      <a
+                        href={shot.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block bg-base-300 aspect-video overflow-hidden"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={shot.url}
+                          alt={shot.caption || `${event.title} highlight`}
+                          className="w-full h-full object-contain"
+                          loading="lazy"
+                        />
+                      </a>
                       {shot.caption ? (
                         <figcaption className="px-3 py-2 text-xs text-base-content/70">
                           {shot.caption}
