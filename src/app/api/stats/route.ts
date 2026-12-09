@@ -19,6 +19,23 @@ let statsCache: CachedStats | null = null;
 let cacheTimestamp = 0;
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
+export const DEFAULT_COMMUNITY_MEMBERS_FALLBACK = 5900;
+
+export function resolveDiscordMemberCount(
+  firestoreCount?: number | null,
+  apiCount?: number | null,
+  staticCount?: number | null
+): number {
+  if (typeof firestoreCount === 'number' && Number.isFinite(firestoreCount) && firestoreCount > 0) {
+    return firestoreCount;
+  }
+  if (typeof apiCount === 'number' && Number.isFinite(apiCount) && apiCount > 0) {
+    return apiCount;
+  }
+  const fallback = typeof staticCount === 'number' && Number.isFinite(staticCount) ? staticCount : 0;
+  return Math.max(fallback, DEFAULT_COMMUNITY_MEMBERS_FALLBACK);
+}
+
 export async function GET() {
   try {
     const now = Date.now();
@@ -72,22 +89,57 @@ export async function GET() {
     const totalRatings = ratingsSnapshot.size;
     const averageRating = totalRatings > 0 ? Math.round((ratingsSum / totalRatings) * 10) / 10 : 0;
 
-    // Merge live Discord count if available, fall back to static socialReach value
-    let mergedSocial: typeof socialReach = socialReach;
+    // Resolve live Discord count from Firestore doc or Discord API, falling back to 5900+ minimum
+    let firestoreLiveCount: number | null = null;
     try {
       if (discordStatsSnap && discordStatsSnap.exists) {
         const data = discordStatsSnap.data();
         const liveCount = data?.memberCount;
         if (typeof liveCount === 'number' && Number.isFinite(liveCount) && liveCount > 0) {
-          mergedSocial = {
-            ...socialReach,
-            discord: { ...socialReach.discord, count: liveCount },
-          };
+          firestoreLiveCount = liveCount;
         }
       }
     } catch (e) {
       console.error('platform_stats/discord merge failed, using static fallback:', e);
     }
+
+    let discordApiCount: number | null = null;
+    if (!firestoreLiveCount && process.env.DISCORD_BOT_TOKEN && process.env.DISCORD_GUILD_ID) {
+      try {
+        const discordRes = await fetch(
+          `https://discord.com/api/v10/guilds/${process.env.DISCORD_GUILD_ID}?with_counts=true`,
+          {
+            headers: {
+              Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`,
+            },
+            next: { revalidate: 300 },
+          }
+        );
+        if (discordRes.ok) {
+          const guildData = await discordRes.json();
+          const approxCount = guildData?.approximate_member_count;
+          if (typeof approxCount === 'number' && Number.isFinite(approxCount) && approxCount > 0) {
+            discordApiCount = approxCount;
+          }
+        }
+      } catch (err) {
+        console.error('Discord API guild fetch failed, falling back to static count:', err);
+      }
+    }
+
+    const resolvedDiscordCount = resolveDiscordMemberCount(
+      firestoreLiveCount,
+      discordApiCount,
+      socialReach.discord?.count
+    );
+
+    const mergedSocial: typeof socialReach = {
+      ...socialReach,
+      discord: {
+        ...socialReach.discord,
+        count: resolvedDiscordCount,
+      },
+    };
 
     const cachedAt = new Date().toISOString();
 
