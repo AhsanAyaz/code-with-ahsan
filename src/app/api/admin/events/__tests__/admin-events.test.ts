@@ -378,6 +378,7 @@ import { POST as finalizeMediaPOST, DELETE as deleteMediaDELETE } from "../[even
 import {
   GET as registrationsGET,
   POST as registrationsPOST,
+  maxDuration as registrationsMaxDuration,
 } from "../[eventId]/registrations/route";
 import { POST as emailsPOST } from "../[eventId]/emails/route";
 
@@ -1307,6 +1308,10 @@ describe("GET /api/admin/events/[eventId]/registrations", () => {
 });
 
 describe("POST /api/admin/events/[eventId]/registrations", () => {
+  it("exports maxDuration = 60 to avoid Vercel 10s timeouts during paced confirmation email batches", () => {
+    expect(registrationsMaxDuration).toBe(60);
+  });
+
   it("imports attendees atomically, deduplicates existing and intra-batch emails, sends confirmation emails, and stamps confirmationAt", async () => {
     seedEvent("ev-import", { slug: "hack-the-agent", status: "published", registrationCount: 1 });
     const existingRegId = registrationDocId("ev-import", "existing@example.com");
@@ -1316,6 +1321,9 @@ describe("POST /api/admin/events/[eventId]/registrations", () => {
       rsvpStatus: "confirmed",
       rsvpToken: "keep-rsvp-token",
       joinToken: "keep-join-token",
+      emailsSent: {
+        confirmationAt: makeFakeTimestamp(new Date("2026-12-05T10:00:00.000Z")),
+      },
     });
 
     mockSendEventConfirmationEmail.mockResolvedValue(true);
@@ -1457,6 +1465,66 @@ describe("POST /api/admin/events/[eventId]/registrations", () => {
     const failDoc = state.registrations.get(registrationDocId("ev-partial", "fail@example.com"));
     expect((okDoc?.emailsSent as Record<string, unknown>)?.confirmationAt).toBeTruthy();
     expect((failDoc?.emailsSent as Record<string, unknown>)?.confirmationAt).toBeUndefined();
+  });
+
+  it("self-heals interrupted imports by emailing existing non-declined registrants missing confirmationAt without double-emailing confirmed or declined ones", async () => {
+    seedEvent("ev-retry", { slug: "retry-webinar", status: "published", registrationCount: 3 });
+    const alreadyEmailedId = registrationDocId("ev-retry", "emailed@example.com");
+    const interruptedId = registrationDocId("ev-retry", "interrupted@example.com");
+    const declinedId = registrationDocId("ev-retry", "declined@example.com");
+
+    seedRegistration(alreadyEmailedId, "ev-retry", {
+      name: "Already Emailed",
+      email: "emailed@example.com",
+      rsvpStatus: "registered",
+      emailsSent: { confirmationAt: makeFakeTimestamp(new Date("2026-12-09T12:00:00.000Z")) },
+    });
+    seedRegistration(interruptedId, "ev-retry", {
+      name: "Interrupted User",
+      email: "interrupted@example.com",
+      rsvpStatus: "registered",
+      emailsSent: {},
+    });
+    seedRegistration(declinedId, "ev-retry", {
+      name: "Declined User",
+      email: "declined@example.com",
+      rsvpStatus: "declined",
+      emailsSent: {},
+    });
+
+    mockSendEventConfirmationEmail.mockResolvedValue(true);
+
+    const res = await registrationsPOST(
+      makeRequest("http://localhost/api/admin/events/ev-retry/registrations", "POST", {
+        attendees: [
+          { name: "Already Emailed", email: "emailed@example.com" },
+          { name: "Interrupted User", email: "interrupted@example.com" },
+          { name: "Declined User", email: "declined@example.com" },
+        ],
+        sendConfirmationEmail: true,
+      }),
+      eventParams("ev-retry")
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ok: true,
+      added: 0,
+      skippedDuplicates: 3,
+      capacityExceeded: 0,
+      emailsSent: 1,
+      emailsFailed: 0,
+      emailFailures: [],
+      registrationCount: 3,
+    });
+    expect(mockSendEventConfirmationEmail).toHaveBeenCalledTimes(1);
+    expect(mockSendEventConfirmationEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "ev-retry" }),
+      expect.objectContaining({ email: "interrupted@example.com" })
+    );
+    expect(
+      (state.registrations.get(interruptedId)?.emailsSent as Record<string, unknown>)?.confirmationAt
+    ).toBeTruthy();
   });
 
   it("rejects cancelled events and unauthorized callers", async () => {

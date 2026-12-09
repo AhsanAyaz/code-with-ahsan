@@ -28,6 +28,9 @@ import {
 
 type RouteContext = { params: Promise<{ eventId: string }> };
 
+// Allow up to 60s for paced confirmation email delivery during batch imports on Vercel.
+export const maxDuration = 60;
+
 const CONFIRMATION_EMAIL_PACE_MS = 550;
 
 class ImportRouteError extends Error {
@@ -268,7 +271,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       let added = 0;
       let existingDuplicates = 0;
       let capacityExceeded = 0;
-      const created: Array<{
+      const emailQueue: Array<{
         regRef: FirebaseFirestore.DocumentReference;
         registrationDoc: EventRegistrationDoc;
       }> = [];
@@ -279,6 +282,20 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
         if (snap.exists) {
           existingDuplicates += 1;
+          // Self-heal interrupted imports: if the registrant exists, hasn't declined,
+          // and never had confirmationAt stamped, queue them for confirmation email now.
+          if (sendConfirmationEmail) {
+            const existingRaw = (snap.data() ?? {}) as Omit<EventRegistrationDoc, "id"> & {
+              id?: string;
+            };
+            const existingDoc: EventRegistrationDoc = {
+              ...existingRaw,
+              id: snap.id || existingRaw.id || target.regId,
+            };
+            if (existingDoc.rsvpStatus !== "declined" && !existingDoc.emailsSent?.confirmationAt) {
+              emailQueue.push({ regRef: target.regRef, registrationDoc: existingDoc });
+            }
+          }
           continue;
         }
 
@@ -309,7 +326,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         };
 
         tx.set(target.regRef, registrationDoc as unknown as Record<string, unknown>);
-        created.push({ regRef: target.regRef, registrationDoc });
+        emailQueue.push({ regRef: target.regRef, registrationDoc });
         added += 1;
         activeSeats += 1;
       }
@@ -324,7 +341,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
       return {
         eventDoc: eventData,
-        created,
+        emailQueue,
         added,
         skippedDuplicates: intraBatchDuplicates + existingDuplicates,
         capacityExceeded,
@@ -336,16 +353,16 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     let emailsFailed = 0;
     const emailFailures: Array<{ email: string; reason: string }> = [];
 
-    if (sendConfirmationEmail && txResult.created.length > 0) {
+    if (sendConfirmationEmail && txResult.emailQueue.length > 0) {
       const shouldPace =
         process.env.NODE_ENV !== "test" && process.env.DISABLE_EMAILS !== "true";
 
-      for (let i = 0; i < txResult.created.length; i += 1) {
+      for (let i = 0; i < txResult.emailQueue.length; i += 1) {
         if (shouldPace && i > 0) {
           await sleep(CONFIRMATION_EMAIL_PACE_MS);
         }
 
-        const item = txResult.created[i];
+        const item = txResult.emailQueue[i];
         let sent = false;
         let failureReason = "Email provider rejected the message";
 
