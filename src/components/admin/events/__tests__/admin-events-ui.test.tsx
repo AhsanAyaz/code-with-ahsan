@@ -41,9 +41,11 @@ vi.mock("@/hooks/useStreamerMode", () => ({
 }));
 
 import AdminEventsPage from "@/app/admin/events/page";
+import AddAttendeesModal from "../AddAttendeesModal";
 import AdminEventsListClient from "../AdminEventsListClient";
 import EventEditorForm from "../EventEditorForm";
 import EventEmailsTab from "../EventEmailsTab";
+import EventRegistrationsTab from "../EventRegistrationsTab";
 import {
   extractAdminApiError,
   formatEventDateTime,
@@ -228,5 +230,28 @@ describe("admin events UI helpers & components", () => {
       />
     );
     expect(unsafeHtml).not.toContain('href="javascript:alert(1)"');
+  });
+
+  it("renders Add Attendees action in EventRegistrationsTab and renders AddAttendeesModal with CSV/single tabs and draft warning", () => {
+    authState.role = "moderator";
+    const tabHtml = renderToStaticMarkup(
+      <EventRegistrationsTab eventId="evt-1" eventSlug="agent-webinar" eventStatus="published" />
+    );
+    expect(tabHtml).toContain("Add Attendees");
+
+    const modalHtml = renderToStaticMarkup(
+      <AddAttendeesModal
+        eventId="evt-1"
+        eventStatus="draft"
+        open={true}
+        onClose={vi.fn()}
+        onImported={vi.fn()}
+      />
+    );
+    expect(modalHtml).toContain("Import CSV / Paste");
+    expect(modalHtml).toContain("Single Attendee");
+    expect(modalHtml).toContain("Send confirmation email");
+    expect(modalHtml).toContain("Bypass event capacity limit");
+    expect(modalHtml).toContain("This event is still a Draft");
   });
 });
