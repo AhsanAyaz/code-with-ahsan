@@ -1,6 +1,6 @@
+import { cache } from "react";
 import { notFound, redirect } from "next/navigation";
 import { getEventBySlug } from "@/lib/content/contentProvider";
-import { getLocalEvents } from "@/lib/content/localContent";
 import LegitMarkdown from "@/components/LegitMarkdown";
 import EventLocalTime from "@/components/events/EventLocalTime";
 import WebinarRegistrationCard from "@/components/events/WebinarRegistrationCard";
@@ -12,21 +12,19 @@ import {
 
 const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.codewithahsan.dev";
 
-export const revalidate = 60;
-export const dynamicParams = true;
+// Render on demand so newly published Firestore webinars never hit a cached
+// ISR 404 or prerender fallback mismatch, and spots/recap updates show immediately.
+export const dynamic = "force-dynamic";
 
 interface PageProps {
   params: Promise<{ "event-slug": string }>;
 }
 
-export async function generateStaticParams() {
-  const events = getLocalEvents();
-  return events.filter((e) => !!e?.slug).map((e) => ({ "event-slug": e.slug }));
-}
+const getCachedEventBySlug = cache((slug: string) => getEventBySlug(slug));
 
 export async function generateMetadata({ params }: PageProps) {
   const { "event-slug": slug } = await params;
-  const event = await getEventBySlug(slug);
+  const event = await getCachedEventBySlug(slug);
   if (!event) {
     return {
       title: "Event Not Found",
@@ -51,7 +49,7 @@ export async function generateMetadata({ params }: PageProps) {
 
 export default async function EventDetailPage({ params }: PageProps) {
   const { "event-slug": slug } = await params;
-  const event = await getEventBySlug(slug);
+  const event = await getCachedEventBySlug(slug);
 
   if (!event) notFound();
 
@@ -154,7 +152,7 @@ export default async function EventDetailPage({ params }: PageProps) {
               <p className="text-sm text-base-content/60">
                 {formattedLegacyStart}
                 {formattedLegacyEnd && formattedLegacyEnd !== formattedLegacyStart
-                  ? ` — ${formattedLegacyEnd}`
+                  ? ` - ${formattedLegacyEnd}`
                   : ""}
               </p>
             )}
