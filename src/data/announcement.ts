@@ -5,9 +5,8 @@
 export const announcement = {
   /** Used in the localStorage dismiss key, so change it for a new announcement. */
   id: "community-survey-2027",
-  text: "Help shape Code with Ahsan 2027: take our 2-min community survey",
-  // TODO: survey URL to be attached before merge
-  href: "",
+  text: "Help shape Code with Ahsan in 2027! Tell us what workshops, bootcamps & AI topics you want next (takes < 3 mins)",
+  href: "https://forms.gle/6fAKjkCtaiRYzDv58",
   // 14-day window: set this to the merge date + 14 days.
-  endsAt: "2026-12-18T23:59:59+05:00",
+  endsAt: "2026-12-24T23:59:59+05:00",
 };
