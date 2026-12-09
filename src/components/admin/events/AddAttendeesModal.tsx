@@ -46,7 +46,7 @@ export interface AddAttendeesModalProps {
   onImported: (nextRegistrationCount?: number) => void;
 }
 
-const CLIENT_BATCH_SIZE = 20;
+const CLIENT_BATCH_SIZE = 8;
 const PREVIEW_LIMIT = 10;
 
 export default function AddAttendeesModal({
@@ -167,16 +167,18 @@ export default function AddAttendeesModal({
         });
 
         if (!res.ok) {
-          const msg = await extractAdminApiError(res, "Failed to import attendees");
+          const fallbackMsg = `Server returned HTTP ${res.status}`;
+          const msg = await extractAdminApiError(res, fallbackMsg);
           setError(
             batches.length > 1
               ? `Batch ${i + 1} of ${batches.length} failed: ${msg}`
               : msg
           );
-          if (totals.added > 0) {
+          if (totals.added > 0 || totals.emailsSent > 0) {
             setSummary(totals);
-            onImported(totals.registrationCount);
           }
+          // Always refresh the table in case Firestore writes succeeded before a timeout.
+          onImported(totals.registrationCount);
           return;
         }
 
@@ -202,14 +204,18 @@ export default function AddAttendeesModal({
         setSingleEmail("");
       }
 
-      if (totals.added > 0) {
+      if (totals.added > 0 || totals.emailsSent > 0) {
         toast.success(
-          `Added ${totals.added} attendee${totals.added === 1 ? "" : "s"}${
-            sendConfirmationEmail ? ` (${totals.emailsSent} confirmation email${totals.emailsSent === 1 ? "" : "s"} sent)` : ""
-          }`
+          totals.added > 0
+            ? `Added ${totals.added} attendee${totals.added === 1 ? "" : "s"}${
+                sendConfirmationEmail
+                  ? ` (${totals.emailsSent} confirmation email${totals.emailsSent === 1 ? "" : "s"} sent)`
+                  : ""
+              }`
+            : `Sent ${totals.emailsSent} pending confirmation email${totals.emailsSent === 1 ? "" : "s"}`
         );
       } else if (totals.skippedDuplicates > 0) {
-        toast.info("All listed emails were already registered for this event.");
+        toast.info("All listed emails were already registered and confirmed for this event.");
       }
     } catch {
       setError("Network error while importing attendees.");
