@@ -6,6 +6,7 @@ import SideNav from "./SideNav";
 
 import Image from "./Image";
 import ProfileMenu from "./ProfileMenu";
+import AnnouncementBar from "./AnnouncementBar";
 import { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { START_LEARNING_LINKS, COMMUNITY_LINKS } from "@/data/headerNavLinks";
@@ -29,6 +30,7 @@ const LayoutWrapper = ({ children }: { children: ReactNode }) => {
 
   return (
     <div className="flex flex-col min-h-screen">
+      <AnnouncementBar />
       <header className="navbar bg-base-100 px-4 sm:px-8 md:px-12 lg:px-16 z-50 sticky top-0">
         <div className="navbar-start gap-2">
           <Link
