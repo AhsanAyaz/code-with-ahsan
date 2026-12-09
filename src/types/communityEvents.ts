@@ -414,6 +414,20 @@ export const FinalizeMediaSchema = z.object({
   caption: z.string().trim().max(300).optional(),
 });
 
+export const AdminImportAttendeeSchema = z.object({
+  name: z.string().trim().min(1, "Name is required").max(120),
+  email: z.string().trim().email("Valid email address is required").max(320),
+});
+
+export const AdminImportRegistrationsSchema = z.object({
+  attendees: z.array(AdminImportAttendeeSchema).min(1).max(50),
+  sendConfirmationEmail: z.boolean().default(true),
+  bypassCapacity: z.boolean().default(true),
+});
+
+export type AdminImportAttendeeInput = z.infer<typeof AdminImportAttendeeSchema>;
+export type AdminImportRegistrationsInput = z.infer<typeof AdminImportRegistrationsSchema>;
+
 // ─── Pure Isomorphic SHA-256 (FIPS 180-4) ────────────────────────────────────
 // Implemented in pure TS so `registrationDocId` stays safe for client bundles.
 

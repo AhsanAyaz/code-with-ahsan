@@ -101,6 +101,7 @@ export const ADMIN_ACTIONS = {
   "events.create": "moderator", // POST /api/admin/events
   "events.update": "moderator", // PATCH [eventId], meet, media
   "events.registrations.read": "moderator", // GET [eventId]/registrations
+  "events.registrations.import": "moderator", // POST [eventId]/registrations
   "events.emails.send": "admin", // POST [eventId]/emails
   "events.cancel": "admin", // POST [eventId]/cancel
   "events.delete": "admin", // DELETE [eventId]

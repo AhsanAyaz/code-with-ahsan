@@ -20,6 +20,7 @@ describe("ADMIN_ACTIONS", () => {
     ["events.create", "moderator"],
     ["events.update", "moderator"],
     ["events.registrations.read", "moderator"],
+    ["events.registrations.import", "moderator"],
     ["events.emails.send", "admin"],
     ["events.cancel", "admin"],
     ["events.delete", "admin"],

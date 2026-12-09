@@ -1,17 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Download, EyeOff, RefreshCw, Search, Users } from "lucide-react";
-import { adminFetch } from "@/lib/adminAccess/client";
+import { Download, EyeOff, RefreshCw, Search, UserPlus, Users } from "lucide-react";
+import { adminFetch, useAdminAccess } from "@/lib/adminAccess/client";
 import { useToast } from "@/contexts/ToastContext";
 import { useStreamerMode } from "@/hooks/useStreamerMode";
 import { getAnonymizedEmail } from "@/utils/streamer-mode";
 import type {
+  CommunityEventStatus,
   EventFunnelStats,
   EventRegistrationDoc,
   RegistrationEmailsSent,
   RsvpStatus,
 } from "@/types/communityEvents";
+import AddAttendeesModal from "./AddAttendeesModal";
 import { extractAdminApiError, formatLocalTimestamp } from "./eventAdminUtils";
 
 type AdminRegistrationRow = Omit<EventRegistrationDoc, "rsvpToken" | "joinToken">;
@@ -19,6 +21,8 @@ type AdminRegistrationRow = Omit<EventRegistrationDoc, "rsvpToken" | "joinToken"
 interface EventRegistrationsTabProps {
   eventId: string;
   eventSlug: string;
+  eventStatus?: CommunityEventStatus;
+  onRegistrationsChanged?: (nextRegistrationCount?: number) => void;
 }
 
 const RSVP_BADGE: Record<RsvpStatus, { label: string; badgeClass: string }> = {
@@ -54,8 +58,14 @@ function parseCsvFilename(headerValue: string | null, fallbackSlug: string): str
   return `${safe}-registrations.csv`;
 }
 
-export default function EventRegistrationsTab({ eventId, eventSlug }: EventRegistrationsTabProps) {
+export default function EventRegistrationsTab({
+  eventId,
+  eventSlug,
+  eventStatus = "published",
+  onRegistrationsChanged,
+}: EventRegistrationsTabProps) {
   const toast = useToast();
+  const { can } = useAdminAccess();
   const { isStreamerMode } = useStreamerMode();
 
   const [registrations, setRegistrations] = useState<AdminRegistrationRow[]>([]);
@@ -66,7 +76,11 @@ export default function EventRegistrationsTab({ eventId, eventSlug }: EventRegis
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const canImport = can("events.registrations.import");
+  const isCancelled = eventStatus === "cancelled";
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -247,6 +261,23 @@ export default function EventRegistrationsTab({ eventId, eventSlug }: EventRegis
               </span>
             )}
 
+            {canImport && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm gap-1.5"
+                onClick={() => setImportModalOpen(true)}
+                disabled={isCancelled}
+                title={
+                  isCancelled
+                    ? "Cannot add attendees to a cancelled event"
+                    : "Add individual attendees or import a CSV"
+                }
+              >
+                <UserPlus className="w-4 h-4" />
+                Add Attendees
+              </button>
+            )}
+
             <button
               type="button"
               className="btn btn-ghost btn-sm gap-1.5"
@@ -389,6 +420,19 @@ export default function EventRegistrationsTab({ eventId, eventSlug }: EventRegis
             </tbody>
           </table>
         </div>
+      )}
+
+      {canImport && (
+        <AddAttendeesModal
+          eventId={eventId}
+          eventStatus={eventStatus}
+          open={importModalOpen}
+          onClose={() => setImportModalOpen(false)}
+          onImported={(nextCount) => {
+            void loadRegistrations();
+            onRegistrationsChanged?.(nextCount);
+          }}
+        />
       )}
     </div>
   );

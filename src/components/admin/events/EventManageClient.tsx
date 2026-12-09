@@ -163,7 +163,18 @@ export default function EventManageClient({ eventId }: EventManageClientProps) {
       </div>
 
       {activeTab === "registrations" && (
-        <EventRegistrationsTab eventId={event.id} eventSlug={event.slug} />
+        <EventRegistrationsTab
+          eventId={event.id}
+          eventSlug={event.slug}
+          eventStatus={event.status}
+          onRegistrationsChanged={(nextCount) => {
+            if (typeof nextCount === "number") {
+              setEvent((prev) => (prev ? { ...prev, registrationCount: nextCount } : prev));
+            } else {
+              void fetchEvent();
+            }
+          }}
+        />
       )}
 
       {activeTab === "emails" && (

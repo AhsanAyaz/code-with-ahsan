@@ -29,6 +29,7 @@ const {
   mockUpdateWebinarCalendarEvent,
   mockDeleteWebinarCalendarEvent,
   mockSendEventEmailCampaign,
+  mockSendEventConfirmationEmail,
   mockRevalidatePath,
   mockGetSignedUrl,
   mockDeleteFiles,
@@ -52,6 +53,7 @@ const {
   mockUpdateWebinarCalendarEvent: vi.fn(),
   mockDeleteWebinarCalendarEvent: vi.fn(),
   mockSendEventEmailCampaign: vi.fn(),
+  mockSendEventConfirmationEmail: vi.fn(),
   mockRevalidatePath: vi.fn(),
   mockGetSignedUrl: vi.fn(),
   mockDeleteFiles: vi.fn(),
@@ -356,7 +358,12 @@ vi.mock("@/lib/events/reminders", () => ({
   sendEventEmailCampaign: mockSendEventEmailCampaign,
 }));
 
+vi.mock("@/lib/events/email", () => ({
+  sendEventConfirmationEmail: mockSendEventConfirmationEmail,
+}));
+
 import { actAs, logAdminActionMock } from "@/lib/adminAccess/testing";
+import { registrationDocId } from "@/types/communityEvents";
 import { isEventStoragePath } from "../shared";
 import { GET as listEventsGET, POST as createEventPOST } from "../route";
 import {
@@ -368,7 +375,10 @@ import { POST as meetPOST } from "../[eventId]/meet/route";
 import { POST as cancelPOST } from "../[eventId]/cancel/route";
 import { POST as uploadUrlPOST } from "../[eventId]/media/upload-url/route";
 import { POST as finalizeMediaPOST, DELETE as deleteMediaDELETE } from "../[eventId]/media/route";
-import { GET as registrationsGET } from "../[eventId]/registrations/route";
+import {
+  GET as registrationsGET,
+  POST as registrationsPOST,
+} from "../[eventId]/registrations/route";
 import { POST as emailsPOST } from "../[eventId]/emails/route";
 
 function makeRequest(url: string, method: string, body?: unknown): NextRequest {
@@ -1293,6 +1303,181 @@ describe("GET /api/admin/events/[eventId]/registrations", () => {
     expect(csvText).toContain("'+HYPERLINK");
     expect(csvText).not.toContain("rsvp-secret-");
     expect(csvText).not.toContain("join-secret-");
+  });
+});
+
+describe("POST /api/admin/events/[eventId]/registrations", () => {
+  it("imports attendees atomically, deduplicates existing and intra-batch emails, sends confirmation emails, and stamps confirmationAt", async () => {
+    seedEvent("ev-import", { slug: "hack-the-agent", status: "published", registrationCount: 1 });
+    const existingRegId = registrationDocId("ev-import", "existing@example.com");
+    seedRegistration(existingRegId, "ev-import", {
+      name: "Already Here",
+      email: "existing@example.com",
+      rsvpStatus: "confirmed",
+      rsvpToken: "keep-rsvp-token",
+      joinToken: "keep-join-token",
+    });
+
+    mockSendEventConfirmationEmail.mockResolvedValue(true);
+    actAs("moderator");
+
+    const res = await registrationsPOST(
+      makeRequest("http://localhost/api/admin/events/ev-import/registrations", "POST", {
+        attendees: [
+          { name: "Muhammad Faizan", email: "Faizan@Example.com" },
+          { name: "Duplicate In Batch", email: "faizan@example.com" },
+          { name: "Already Here Updated", email: "existing@example.com" },
+          { name: "Qamar Uz Zaman", email: "qamer@example.com" },
+        ],
+        sendConfirmationEmail: true,
+        bypassCapacity: true,
+      }),
+      eventParams("ev-import")
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({
+      ok: true,
+      added: 2,
+      skippedDuplicates: 2,
+      capacityExceeded: 0,
+      emailsSent: 2,
+      emailsFailed: 0,
+      emailFailures: [],
+      registrationCount: 3,
+    });
+
+    const faizanDoc = state.registrations.get(registrationDocId("ev-import", "faizan@example.com"));
+    expect(faizanDoc).toMatchObject({
+      eventId: "ev-import",
+      eventSlug: "hack-the-agent",
+      name: "Muhammad Faizan",
+      email: "faizan@example.com",
+      rsvpStatus: "registered",
+      attended: false,
+    });
+    expect(typeof faizanDoc?.rsvpToken).toBe("string");
+    expect(typeof faizanDoc?.joinToken).toBe("string");
+    expect((faizanDoc?.emailsSent as Record<string, unknown>)?.confirmationAt).toBeTruthy();
+
+    // Existing registration tokens & RSVP status must remain untouched
+    const untouched = state.registrations.get(existingRegId);
+    expect(untouched?.rsvpToken).toBe("keep-rsvp-token");
+    expect(untouched?.joinToken).toBe("keep-join-token");
+    expect(untouched?.rsvpStatus).toBe("confirmed");
+
+    // Event counter incremented atomically
+    expect(state.events.get("ev-import")?.registrationCount).toBe(3);
+
+    // Confirmation emails only sent to the 2 newly added attendees
+    expect(mockSendEventConfirmationEmail).toHaveBeenCalledTimes(2);
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/events");
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/events/hack-the-agent");
+    expect(logAdminActionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "moderator" }),
+      "events.registrations.import",
+      { type: "community_event", id: "ev-import", label: "Webinar ev-import" },
+      expect.objectContaining({
+        added: 2,
+        skippedDuplicates: 2,
+        emailsSent: 2,
+        emailsFailed: 0,
+        sendConfirmationEmail: true,
+        bypassCapacity: true,
+      })
+    );
+  });
+
+  it("supports silent import (sendConfirmationEmail: false) and respects bypassCapacity: false", async () => {
+    seedEvent("ev-cap", {
+      slug: "capped-webinar",
+      status: "published",
+      capacity: 2,
+      registrationCount: 1,
+      declinedCount: 0,
+    });
+
+    const res = await registrationsPOST(
+      makeRequest("http://localhost/api/admin/events/ev-cap/registrations", "POST", {
+        attendees: [
+          { name: "Seat Two", email: "two@example.com" },
+          { name: "Overflow Seat", email: "three@example.com" },
+        ],
+        sendConfirmationEmail: false,
+        bypassCapacity: false,
+      }),
+      eventParams("ev-cap")
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ok: true,
+      added: 1,
+      skippedDuplicates: 0,
+      capacityExceeded: 1,
+      emailsSent: 0,
+      emailsFailed: 0,
+      emailFailures: [],
+      registrationCount: 2,
+    });
+    expect(mockSendEventConfirmationEmail).not.toHaveBeenCalled();
+    expect(state.registrations.has(registrationDocId("ev-cap", "two@example.com"))).toBe(true);
+    expect(state.registrations.has(registrationDocId("ev-cap", "three@example.com"))).toBe(false);
+  });
+
+  it("keeps persisted registrations and omits confirmationAt when a confirmation email fails", async () => {
+    seedEvent("ev-partial", { slug: "partial-webinar", status: "published", registrationCount: 0 });
+    mockSendEventConfirmationEmail
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(new Error("Resend 429"));
+
+    const res = await registrationsPOST(
+      makeRequest("http://localhost/api/admin/events/ev-partial/registrations", "POST", {
+        attendees: [
+          { name: "Ok User", email: "ok@example.com" },
+          { name: "Failed Mail User", email: "fail@example.com" },
+        ],
+        sendConfirmationEmail: true,
+      }),
+      eventParams("ev-partial")
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({
+      ok: true,
+      added: 2,
+      emailsSent: 1,
+      emailsFailed: 1,
+      emailFailures: [{ email: "fail@example.com", reason: "Resend 429" }],
+    });
+
+    const okDoc = state.registrations.get(registrationDocId("ev-partial", "ok@example.com"));
+    const failDoc = state.registrations.get(registrationDocId("ev-partial", "fail@example.com"));
+    expect((okDoc?.emailsSent as Record<string, unknown>)?.confirmationAt).toBeTruthy();
+    expect((failDoc?.emailsSent as Record<string, unknown>)?.confirmationAt).toBeUndefined();
+  });
+
+  it("rejects cancelled events and unauthorized callers", async () => {
+    seedEvent("ev-cancelled", { status: "cancelled" });
+
+    const cancelledRes = await registrationsPOST(
+      makeRequest("http://localhost/api/admin/events/ev-cancelled/registrations", "POST", {
+        attendees: [{ name: "Late Attendee", email: "late@example.com" }],
+      }),
+      eventParams("ev-cancelled")
+    );
+    expect(cancelledRes.status).toBe(400);
+
+    actAs("no-role");
+    const unauthRes = await registrationsPOST(
+      makeRequest("http://localhost/api/admin/events/ev-cancelled/registrations", "POST", {
+        attendees: [{ name: "Late Attendee", email: "late@example.com" }],
+      }),
+      eventParams("ev-cancelled")
+    );
+    expect(unauthRes.status).toBe(403);
   });
 });
 
