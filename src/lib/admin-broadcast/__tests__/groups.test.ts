@@ -13,9 +13,9 @@ import {
 } from "@/lib/admin-broadcast/groups";
 
 describe("BROADCAST_GROUPS", () => {
-  it("covers exactly the four MVP recipient groups", () => {
+  it("covers exactly the five recipient groups", () => {
     expect([...BROADCAST_GROUPS].sort()).toEqual(
-      ["ambassadors", "collaborators", "mentees", "mentors"].sort()
+      ["ambassadors", "collaborators", "mentees", "mentors", "owners"].sort()
     );
   });
 
@@ -32,6 +32,7 @@ describe("isBroadcastGroup", () => {
     expect(isBroadcastGroup("mentees")).toBe(true);
     expect(isBroadcastGroup("collaborators")).toBe(true);
     expect(isBroadcastGroup("ambassadors")).toBe(true);
+    expect(isBroadcastGroup("owners")).toBe(true);
   });
 
   it("rejects anything else", () => {
@@ -65,6 +66,17 @@ describe("dedupeRecipients", () => {
   it("trims surrounding whitespace on email while preserving name", () => {
     const result = dedupeRecipients([{ name: "Pad", email: " pad@example.com " }]);
     expect(result).toEqual([{ name: "Pad", email: "pad@example.com" }]);
+  });
+
+  it("keeps a trimmed Discord username and omits a blank one", () => {
+    const result = dedupeRecipients([
+      { name: "Ann", email: "ann@example.com", discordUsername: " ann_dev " },
+      { name: "Bob", email: "bob@example.com", discordUsername: "  " },
+    ]);
+    expect(result).toEqual([
+      { name: "Ann", email: "ann@example.com", discordUsername: "ann_dev" },
+      { name: "Bob", email: "bob@example.com" },
+    ]);
   });
 
   it("returns an empty array for empty input", () => {

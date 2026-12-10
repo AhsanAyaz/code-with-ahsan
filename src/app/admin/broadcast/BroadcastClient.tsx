@@ -7,11 +7,17 @@ import {
   type BroadcastGroup,
 } from "@/lib/admin-broadcast/groups";
 import { adminFetch } from "@/lib/adminAccess/client";
+import {
+  DISCORD_MAX_CONTENT,
+  formatDiscordMessage,
+  type DeliveryChannel,
+} from "@/lib/admin-broadcast/deliverDiscord";
 
 type SendResult = {
   name: string;
   email: string;
   ok: boolean;
+  via?: "discord" | "email";
   error?: string;
 };
 
@@ -21,6 +27,10 @@ type SendResponse = {
   results: SendResult[];
   sent: number;
   failed: number;
+  /** Discord broadcasts only: progress across chunked requests. */
+  processed?: number;
+  total?: number;
+  done?: boolean;
 };
 
 const MAX_SUBJECT = 200;
@@ -28,6 +38,8 @@ const MAX_MESSAGE = 20000;
 
 export function BroadcastClient() {
   const [group, setGroup] = useState<BroadcastGroup>("mentors");
+  const [channel, setChannel] = useState<DeliveryChannel>("discord");
+  const [progress, setProgress] = useState<{ processed: number; total: number } | null>(null);
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [showConfirm, setShowConfirm] = useState(false);
@@ -35,7 +47,11 @@ export function BroadcastClient() {
   const [result, setResult] = useState<SendResponse | null>(null);
   const [error, setError] = useState("");
 
+  const discordLength = formatDiscordMessage(subject, message).length;
+  const discordTooLong = channel === "discord" && discordLength > DISCORD_MAX_CONTENT;
+
   const canSend =
+    !discordTooLong &&
     subject.trim() !== "" &&
     subject.length <= MAX_SUBJECT &&
     message.trim() !== "" &&
@@ -46,17 +62,42 @@ export function BroadcastClient() {
     setSending(true);
     setError("");
     setResult(null);
+    setProgress(null);
     try {
-      const res = await adminFetch("/api/admin/broadcast", {
-        method: "POST",
-        body: JSON.stringify({ group, subject, message }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(data.error ?? `Failed to send (${res.status})`);
-        return;
+      let payload: Record<string, unknown> = { group, subject, message, channel };
+      let total: SendResponse | null = null;
+      // Discord broadcasts are sent in chunks: repeat with the broadcastId until done.
+      for (;;) {
+        const res = await adminFetch("/api/admin/broadcast", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setError(
+            (data.error ?? `Failed to send (${res.status})`) +
+              (total ? ` (stopped after ${total.sent + total.failed} recipients)` : "")
+          );
+          if (total) setResult(total);
+          return;
+        }
+        const chunk = data as SendResponse;
+        total = total
+          ? {
+              ...chunk,
+              results: [...total.results, ...chunk.results],
+              sent: total.sent + chunk.sent,
+              failed: total.failed + chunk.failed,
+            }
+          : chunk;
+        if (chunk.done === false && chunk.processed !== undefined && chunk.total !== undefined) {
+          setProgress({ processed: chunk.processed, total: chunk.total });
+          payload = { broadcastId: chunk.broadcastId };
+          continue;
+        }
+        break;
       }
-      setResult(data as SendResponse);
+      setResult(total);
       // Clear the composer on success so the same message isn't re-sent by mistake.
       setSubject("");
       setMessage("");
@@ -65,6 +106,7 @@ export function BroadcastClient() {
     } finally {
       setSending(false);
       setShowConfirm(false);
+      setProgress(null);
     }
   };
 
@@ -73,7 +115,7 @@ export function BroadcastClient() {
       <div>
         <h1 className="text-3xl font-bold">Direct Message Broadcast</h1>
         <p className="text-base-content/60 mt-1 text-sm">
-          Compose a message and email it to one audience. Delivery is via email only for now.
+          Compose a message and send it to one audience by Discord DM or email.
         </p>
       </div>
 
@@ -94,6 +136,23 @@ export function BroadcastClient() {
               {BROADCAST_GROUP_LABELS[g]}
             </option>
           ))}
+        </select>
+      </div>
+
+      {/* Delivery channel */}
+      <div className="form-control">
+        <label className="label" htmlFor="broadcast-channel">
+          <span className="label-text font-semibold">Send via</span>
+        </label>
+        <select
+          id="broadcast-channel"
+          className="select select-bordered"
+          value={channel}
+          onChange={(e) => setChannel(e.target.value as DeliveryChannel)}
+          disabled={sending}
+        >
+          <option value="discord">Discord DM (email if no Discord or DM fails)</option>
+          <option value="email">Email only</option>
         </select>
       </div>
 
@@ -134,6 +193,15 @@ export function BroadcastClient() {
           onChange={(e) => setMessage(e.target.value)}
           disabled={sending}
         />
+        {channel === "discord" && (
+          <label className="label">
+            <span
+              className={`label-text-alt ${discordTooLong ? "text-error" : "text-base-content/50"}`}
+            >
+              Discord limit: {discordLength}/{DISCORD_MAX_CONTENT} characters including the subject
+            </span>
+          </label>
+        )}
       </div>
 
       {error && (
@@ -152,6 +220,23 @@ export function BroadcastClient() {
               {result.sent} sent
               {result.failed > 0 ? `, ${result.failed} failed` : ""}.
             </p>
+            {result.results.some((r) => r.via) && (
+              <p className="text-sm">
+                {result.results.filter((r) => r.ok && r.via === "discord").length} by Discord DM,{" "}
+                {result.results.filter((r) => r.ok && r.via === "email").length} by email.
+              </p>
+            )}
+            {result.failed > 0 && (
+              <ul className="text-sm list-disc ml-5 mt-1">
+                {result.results
+                  .filter((r) => !r.ok)
+                  .map((r) => (
+                    <li key={r.email}>
+                      {r.name}: {r.error ?? "not delivered"}
+                    </li>
+                  ))}
+              </ul>
+            )}
           </div>
         </div>
       )}
@@ -172,8 +257,12 @@ export function BroadcastClient() {
           <div className="modal-box">
             <h3 className="font-bold text-lg">Send this broadcast?</h3>
             <p className="py-2 text-sm">
-              This will email <strong>all {BROADCAST_GROUP_LABELS[group]}</strong> with the subject
-              &ldquo;{subject.trim()}&rdquo;. This cannot be undone.
+              This will{" "}
+              {channel === "discord"
+                ? "send a Discord DM (or an email, for anyone not reachable on Discord) to"
+                : "email"}{" "}
+              <strong>all {BROADCAST_GROUP_LABELS[group]}</strong> with the subject &ldquo;
+              {subject.trim()}&rdquo;. This cannot be undone.
             </p>
             <div className="modal-action">
               <button
@@ -187,7 +276,7 @@ export function BroadcastClient() {
                 {sending ? (
                   <>
                     <span className="loading loading-spinner loading-sm"></span>
-                    Sending…
+                    {progress ? `Sending ${progress.processed}/${progress.total}…` : "Sending…"}
                   </>
                 ) : (
                   "Yes, send"
