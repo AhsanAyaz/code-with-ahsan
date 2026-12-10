@@ -7,7 +7,13 @@
  */
 
 /** The audiences an admin can broadcast to in v1. */
-export const BROADCAST_GROUPS = ["mentors", "mentees", "collaborators", "ambassadors"] as const;
+export const BROADCAST_GROUPS = [
+  "mentors",
+  "mentees",
+  "owners",
+  "collaborators",
+  "ambassadors",
+] as const;
 
 export type BroadcastGroup = (typeof BROADCAST_GROUPS)[number];
 
@@ -15,6 +21,7 @@ export type BroadcastGroup = (typeof BROADCAST_GROUPS)[number];
 export const BROADCAST_GROUP_LABELS: Record<BroadcastGroup, string> = {
   mentors: "Mentors",
   mentees: "Mentees",
+  owners: "Project Owners",
   collaborators: "Project Collaborators",
   ambassadors: "Ambassadors",
 };
@@ -23,6 +30,8 @@ export const BROADCAST_GROUP_LABELS: Record<BroadcastGroup, string> = {
 export interface BroadcastRecipient {
   name: string;
   email: string;
+  /** Discord username from the profile, when the person linked one (GH#394). */
+  discordUsername?: string;
 }
 
 /** Runtime type guard for untrusted request input. */
@@ -45,7 +54,8 @@ export function dedupeRecipients(recipients: BroadcastRecipient[]): BroadcastRec
     const key = email.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ name: r.name, email });
+    const discordUsername = (r.discordUsername ?? "").trim();
+    out.push({ name: r.name, email, ...(discordUsername ? { discordUsername } : {}) });
   }
   return out;
 }

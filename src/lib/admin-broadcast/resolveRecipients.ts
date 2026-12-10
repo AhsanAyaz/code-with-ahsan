@@ -6,6 +6,9 @@
  *   - mentors / mentees  → `mentorship_profiles` filtered by `roles array-contains`
  *   - ambassadors        → collection-group `ambassador` (active) → parent profile
  *   - collaborators      → `project_members` → member profile
+ *   - owners             → `projects.creatorId` (non-declined) → owner profile.
+ *                          Owners have no `project_members` doc, so they are a
+ *                          separate group (GH#394).
  *
  * Ambassadors and collaborators reference a user by uid; their display name +
  * email live on `mentorship_profiles/{uid}` (doc id === uid), so we batch-fetch
@@ -25,12 +28,18 @@ const MAX_UIDS = 500;
 interface ProfileShape {
   displayName?: string;
   email?: string;
+  discordUsername?: string;
 }
 
 function toRecipient(data: ProfileShape | undefined): BroadcastRecipient | null {
   const email = (data?.email ?? "").trim();
   if (!email) return null;
-  return { name: (data?.displayName ?? "").trim() || email, email };
+  const discordUsername = (data?.discordUsername ?? "").trim();
+  return {
+    name: (data?.displayName ?? "").trim() || email,
+    email,
+    ...(discordUsername ? { discordUsername } : {}),
+  };
 }
 
 /** Recipients for a role-based mentorship group (mentor | mentee). */
@@ -74,6 +83,16 @@ async function resolveCollaborators(db: Firestore): Promise<BroadcastRecipient[]
   return profilesForUids(db, uids);
 }
 
+/** Recipients for the owners of every project that was not declined. */
+async function resolveOwners(db: Firestore): Promise<BroadcastRecipient[]> {
+  const projects = await db.collection("projects").get();
+  const uids = projects.docs
+    .filter((d) => d.data().status !== "declined")
+    .map((d) => (d.data().creatorId as string | undefined) ?? "")
+    .filter(Boolean);
+  return profilesForUids(db, uids);
+}
+
 /**
  * Resolve a broadcast group to a de-duplicated recipient list.
  * Returns an empty array when the group has no addressable members.
@@ -92,6 +111,9 @@ export async function resolveGroupRecipients(
       break;
     case "ambassadors":
       recipients = await resolveAmbassadors(db);
+      break;
+    case "owners":
+      recipients = await resolveOwners(db);
       break;
     case "collaborators":
       recipients = await resolveCollaborators(db);
