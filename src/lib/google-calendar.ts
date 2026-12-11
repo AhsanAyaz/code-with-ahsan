@@ -449,6 +449,27 @@ export async function createConsultingCalendarEvent(
   }
 }
 
+function normalizeWebinarSpeakerEmails(
+  speakerEmails: string[] | undefined,
+  hostCalendarEmail: string
+): string[] {
+  const hostLower = hostCalendarEmail.trim().toLowerCase();
+  const seen = new Set<string>();
+  const valid: string[] = [];
+
+  for (const raw of speakerEmails ?? []) {
+    const trimmed = raw.trim();
+    const lower = trimmed.toLowerCase();
+    if (!trimmed || lower === hostLower || seen.has(lower)) {
+      continue;
+    }
+    seen.add(lower);
+    valid.push(trimmed);
+  }
+
+  return valid;
+}
+
 /**
  * Create a canonical host Google Calendar event with Google Meet conferencing for a webinar.
  * Attendees include only the host (and optional speaker emails), never webinar registrants.
@@ -483,11 +504,10 @@ export async function createWebinarCalendarEvent(
     const { authClient, hostCalendarEmail } = adminClient;
     const calendar = google.calendar({ version: "v3", auth: authClient });
 
-    const validSpeakerEmails = (input.speakerEmails ?? [])
-      .map((email) => email.trim())
-      .filter(
-        (email) => email.length > 0 && email.toLowerCase() !== hostCalendarEmail.toLowerCase()
-      );
+    const validSpeakerEmails = normalizeWebinarSpeakerEmails(
+      input.speakerEmails,
+      hostCalendarEmail
+    );
 
     const attendees = [
       { email: hostCalendarEmail },
@@ -551,7 +571,8 @@ export async function createWebinarCalendarEvent(
 }
 
 /**
- * Patch an existing webinar Google Calendar event's metadata and timing.
+ * Patch an existing webinar Google Calendar event's metadata, timing, and optional speaker attendees.
+ * Sends Calendar invite/update emails to attendees when speaker emails are included or `notifyAttendees` is true.
  * Returns true on success, false if calendar is disconnected or update fails.
  */
 export async function updateWebinarCalendarEvent(
@@ -562,6 +583,8 @@ export async function updateWebinarCalendarEvent(
     startAt: Date;
     endAt: Date;
     timezone: string;
+    speakerEmails?: string[];
+    notifyAttendees?: boolean;
   },
   adminEmail?: string
 ): Promise<boolean> {
@@ -580,30 +603,61 @@ export async function updateWebinarCalendarEvent(
       return false;
     }
 
+    const { authClient, hostCalendarEmail } = adminClient;
     const calendar = google.calendar({
       version: "v3",
-      auth: adminClient.authClient,
+      auth: authClient,
     });
+
+    const requestBody: {
+      summary: string;
+      description: string;
+      start: { dateTime: string; timeZone: string };
+      end: { dateTime: string; timeZone: string };
+      attendees?: Array<{ email: string }>;
+    } = {
+      summary: input.title,
+      description: input.description,
+      start: {
+        dateTime: input.startAt.toISOString(),
+        timeZone: input.timezone,
+      },
+      end: {
+        dateTime: input.endAt.toISOString(),
+        timeZone: input.timezone,
+      },
+    };
+
+    let validSpeakerEmails: string[] = [];
+    if (input.speakerEmails !== undefined) {
+      validSpeakerEmails = normalizeWebinarSpeakerEmails(input.speakerEmails, hostCalendarEmail);
+      requestBody.attendees = [
+        { email: hostCalendarEmail },
+        ...validSpeakerEmails.map((email) => ({ email })),
+      ];
+    }
+
+    const sendUpdates =
+      input.notifyAttendees !== undefined
+        ? input.notifyAttendees
+          ? "all"
+          : "none"
+        : validSpeakerEmails.length > 0
+          ? "all"
+          : "none";
 
     await calendar.events.patch({
       calendarId: "primary",
       eventId: trimmedEventId,
-      sendUpdates: "none",
-      requestBody: {
-        summary: input.title,
-        description: input.description,
-        start: {
-          dateTime: input.startAt.toISOString(),
-          timeZone: input.timezone,
-        },
-        end: {
-          dateTime: input.endAt.toISOString(),
-          timeZone: input.timezone,
-        },
-      },
+      sendUpdates,
+      requestBody,
     });
 
-    logger.info("Updated webinar calendar event", { calendarEventId: trimmedEventId });
+    logger.info("Updated webinar calendar event", {
+      calendarEventId: trimmedEventId,
+      sendUpdates,
+      speakerCount: input.speakerEmails !== undefined ? validSpeakerEmails.length : undefined,
+    });
     return true;
   } catch (error) {
     logger.error("Failed to update webinar calendar event", {
@@ -615,12 +669,14 @@ export async function updateWebinarCalendarEvent(
 }
 
 /**
- * Delete a webinar Google Calendar event without sending Google Calendar attendee emails.
+ * Delete a webinar Google Calendar event. Defaults to `sendUpdates: "none"` unless
+ * `options.notifyAttendees` is true (e.g. when speakers were invited on the calendar event).
  * Treats 404/410 (already deleted) as success. Returns false if calendar is disconnected or deletion fails.
  */
 export async function deleteWebinarCalendarEvent(
   calendarEventId: string,
-  adminEmail?: string
+  adminEmail?: string,
+  options?: { notifyAttendees?: boolean }
 ): Promise<boolean> {
   const trimmedEventId = calendarEventId?.trim();
   if (!trimmedEventId) {
@@ -642,13 +698,18 @@ export async function deleteWebinarCalendarEvent(
       auth: adminClient.authClient,
     });
 
+    const sendUpdates = options?.notifyAttendees ? "all" : "none";
+
     await calendar.events.delete({
       calendarId: "primary",
       eventId: trimmedEventId,
-      sendUpdates: "none",
+      sendUpdates,
     });
 
-    logger.info("Deleted webinar calendar event", { calendarEventId: trimmedEventId });
+    logger.info("Deleted webinar calendar event", {
+      calendarEventId: trimmedEventId,
+      sendUpdates,
+    });
     return true;
   } catch (error) {
     const err = error as {

@@ -43,16 +43,23 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   try {
     let calendarDeleted = false;
     if (deleteCalendarEvent && existing.googleCalendarEventId) {
-      calendarDeleted = await deleteWebinarCalendarEvent(
-        existing.googleCalendarEventId,
-        existing.hostCalendarEmail || undefined
-      );
+      const hasInvitedSpeakers = (existing.calendarInvitedEmails ?? []).length > 0;
+      calendarDeleted = hasInvitedSpeakers
+        ? await deleteWebinarCalendarEvent(
+            existing.googleCalendarEventId,
+            existing.hostCalendarEmail || undefined,
+            { notifyAttendees: true }
+          )
+        : await deleteWebinarCalendarEvent(
+            existing.googleCalendarEventId,
+            existing.hostCalendarEmail || undefined
+          );
     }
 
     await eventRef.update({
       status: "cancelled",
       registrationEnabled: false,
-      ...(calendarDeleted ? { googleCalendarEventId: null } : {}),
+      ...(calendarDeleted ? { googleCalendarEventId: null, calendarInvitedEmails: [] } : {}),
       updatedBy: access.actor.uid,
       updatedAt: nowTs,
     });

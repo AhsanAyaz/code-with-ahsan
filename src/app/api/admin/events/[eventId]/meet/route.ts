@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminAccess, logAdminAction } from "@/lib/adminAccess/server";
 import { createWebinarCalendarEvent, updateWebinarCalendarEvent } from "@/lib/google-calendar";
-import { timestampToDate } from "@/types/communityEvents";
+import { collectSpeakerInviteEmails, timestampToDate } from "@/types/communityEvents";
 import {
   getEventDocOr404,
   parseJsonBody,
@@ -58,9 +58,20 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   try {
     let calendarEventId = existing.googleCalendarEventId;
     let meetLink = existing.meetLink;
+    let invitedSpeakerEmails = existing.calendarInvitedEmails ?? [];
+
+    const structuredSpeakerEmailSet = new Set(
+      collectSpeakerInviteEmails({ speakers: existing.speakers })
+    );
 
     if (action === "create") {
       if (!calendarEventId) {
+        const allSpeakerEmails = collectSpeakerInviteEmails({
+          speakers: existing.speakers,
+          speakerEmails: existing.speakerEmails,
+          extraEmails: speakerEmails,
+        });
+
         const created = await createWebinarCalendarEvent({
           eventId,
           title: existing.title,
@@ -68,7 +79,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
           startAt,
           endAt,
           timezone: existing.timezone || "UTC",
-          speakerEmails,
+          speakerEmails: allSpeakerEmails,
         });
 
         if (!created.calendarEventId) {
@@ -83,11 +94,27 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
         calendarEventId = created.calendarEventId;
         meetLink = created.meetLink ?? existing.meetLink;
+        invitedSpeakerEmails = collectSpeakerInviteEmails({
+          extraEmails: allSpeakerEmails,
+          excludeEmail: created.hostCalendarEmail,
+        });
+
+        const mergedAdditionalSpeakerEmails =
+          speakerEmails !== undefined
+            ? collectSpeakerInviteEmails({
+                speakerEmails: existing.speakerEmails,
+                extraEmails: speakerEmails,
+              }).filter((email) => !structuredSpeakerEmailSet.has(email))
+            : undefined;
 
         await eventRef.update({
           googleCalendarEventId: calendarEventId,
           meetLink,
           hostCalendarEmail: created.hostCalendarEmail,
+          calendarInvitedEmails: invitedSpeakerEmails,
+          ...(mergedAdditionalSpeakerEmails !== undefined
+            ? { speakerEmails: mergedAdditionalSpeakerEmails }
+            : {}),
           updatedBy: access.actor.uid,
           updatedAt: nowTs,
         });
@@ -100,6 +127,16 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         );
       }
 
+      const effectiveExtraEmails =
+        speakerEmails !== undefined ? speakerEmails : (existing.speakerEmails ?? []);
+      const resolvedSpeakerEmails = collectSpeakerInviteEmails({
+        speakers: existing.speakers,
+        speakerEmails: effectiveExtraEmails,
+        excludeEmail: existing.hostCalendarEmail,
+      });
+      const hadInvitedSpeakers = (existing.calendarInvitedEmails ?? []).length > 0;
+      const notifyAttendees = resolvedSpeakerEmails.length > 0 || hadInvitedSpeakers;
+
       const synced = await updateWebinarCalendarEvent(
         calendarEventId,
         {
@@ -108,6 +145,8 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
           startAt,
           endAt,
           timezone: existing.timezone || "UTC",
+          speakerEmails: resolvedSpeakerEmails,
+          notifyAttendees,
         },
         existing.hostCalendarEmail || undefined
       );
@@ -119,7 +158,20 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         );
       }
 
+      invitedSpeakerEmails = resolvedSpeakerEmails;
+
+      const persistedAdditionalEmails =
+        speakerEmails !== undefined
+          ? collectSpeakerInviteEmails({ extraEmails: speakerEmails }).filter(
+              (email) => !structuredSpeakerEmailSet.has(email)
+            )
+          : undefined;
+
       await eventRef.update({
+        calendarInvitedEmails: invitedSpeakerEmails,
+        ...(persistedAdditionalEmails !== undefined
+          ? { speakerEmails: persistedAdditionalEmails }
+          : {}),
         updatedBy: access.actor.uid,
         updatedAt: nowTs,
       });
@@ -139,7 +191,11 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         id: eventId,
         label: existing.title,
       },
-      { meetAction: action, calendarEventId }
+      {
+        meetAction: action,
+        calendarEventId,
+        invitedSpeakerCount: invitedSpeakerEmails.length,
+      }
     );
 
     revalidateEventPaths(existing.slug);
@@ -148,6 +204,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       event: updatedEvent,
       calendarEventId,
       meetLink,
+      invitedSpeakerEmails,
     });
   } catch (error) {
     console.error("[admin/events/meet] POST failed:", error);

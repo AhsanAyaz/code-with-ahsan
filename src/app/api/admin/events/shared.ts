@@ -232,6 +232,14 @@ export function serializeCommunityEvent(
     location: typeof raw.location === "string" ? raw.location : null,
     speaker: typeof raw.speaker === "string" ? raw.speaker : null,
     speakers: Array.isArray(raw.speakers) ? (raw.speakers as EventSpeaker[]) : [],
+    speakerEmails: Array.isArray(raw.speakerEmails)
+      ? raw.speakerEmails.filter((e): e is string => typeof e === "string" && e.trim().length > 0)
+      : [],
+    calendarInvitedEmails: Array.isArray(raw.calendarInvitedEmails)
+      ? raw.calendarInvitedEmails.filter(
+          (e): e is string => typeof e === "string" && e.trim().length > 0
+        )
+      : [],
     speakerProposalId: typeof raw.speakerProposalId === "string" ? raw.speakerProposalId : null,
     bannerImageUrl: typeof raw.bannerImageUrl === "string" ? raw.bannerImageUrl : null,
     bannerStoragePath: typeof raw.bannerStoragePath === "string" ? raw.bannerStoragePath : null,

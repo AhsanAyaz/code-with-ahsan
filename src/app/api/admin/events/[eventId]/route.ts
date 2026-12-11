@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdminAccess, logAdminAction } from "@/lib/adminAccess/server";
 import { db } from "@/lib/firebaseAdmin";
 import { deleteWebinarCalendarEvent, updateWebinarCalendarEvent } from "@/lib/google-calendar";
-import { timestampToDate, UpdateEventSchema } from "@/types/communityEvents";
+import {
+  collectSpeakerInviteEmails,
+  timestampToDate,
+  UpdateEventSchema,
+} from "@/types/communityEvents";
 import {
   commitBatchDeletes,
   commitBatchUpdates,
@@ -39,6 +43,7 @@ function buildPatchFields(
   if (data.location !== undefined) patch.location = normalizeNullableString(data.location);
   if (data.speaker !== undefined) patch.speaker = normalizeNullableString(data.speaker);
   if (data.speakers !== undefined) patch.speakers = data.speakers;
+  if (data.speakerEmails !== undefined) patch.speakerEmails = data.speakerEmails;
   if (data.bannerImageUrl !== undefined) {
     patch.bannerImageUrl = normalizeNullableString(data.bannerImageUrl);
   }
@@ -214,9 +219,19 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     const nextDescription = data.description ?? existing.description;
     const nextTimezone = data.timezone ?? existing.timezone;
     const nextSlug = data.slug ?? existing.slug;
+    const nextSpeakers = data.speakers ?? existing.speakers;
+    const nextSpeakerEmails = data.speakerEmails ?? existing.speakerEmails ?? [];
 
     let calendarSynced = false;
     if (data.syncCalendar === true && existing.googleCalendarEventId && nextStart && nextEnd) {
+      const resolvedSpeakerEmails = collectSpeakerInviteEmails({
+        speakers: nextSpeakers,
+        speakerEmails: nextSpeakerEmails,
+        excludeEmail: existing.hostCalendarEmail,
+      });
+      const hadInvitedSpeakers = (existing.calendarInvitedEmails ?? []).length > 0;
+      const notifyAttendees = resolvedSpeakerEmails.length > 0 || hadInvitedSpeakers;
+
       calendarSynced = await updateWebinarCalendarEvent(
         existing.googleCalendarEventId,
         {
@@ -225,9 +240,17 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
           startAt: nextStart,
           endAt: nextEnd,
           timezone: nextTimezone || "UTC",
+          speakerEmails: resolvedSpeakerEmails,
+          notifyAttendees,
         },
         existing.hostCalendarEmail || undefined
       );
+
+      if (calendarSynced) {
+        await eventRef.update({
+          calendarInvitedEmails: resolvedSpeakerEmails,
+        });
+      }
     }
 
     const refreshedSnap = await eventRef.get();
@@ -289,10 +312,19 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
     await deleteEventStorageFolderBestEffort(eventId, knownPaths);
 
     if (!skipCalendarDelete && existing.googleCalendarEventId) {
-      await deleteWebinarCalendarEvent(
-        existing.googleCalendarEventId,
-        existing.hostCalendarEmail || undefined
-      );
+      const hasInvitedSpeakers = (existing.calendarInvitedEmails ?? []).length > 0;
+      if (hasInvitedSpeakers) {
+        await deleteWebinarCalendarEvent(
+          existing.googleCalendarEventId,
+          existing.hostCalendarEmail || undefined,
+          { notifyAttendees: true }
+        );
+      } else {
+        await deleteWebinarCalendarEvent(
+          existing.googleCalendarEventId,
+          existing.hostCalendarEmail || undefined
+        );
+      }
     }
 
     await eventRef.delete();

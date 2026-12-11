@@ -101,6 +101,8 @@ export async function POST(request: NextRequest) {
       location: normalizeNullableString(data.location),
       speaker: normalizeNullableString(data.speaker),
       speakers: data.speakers,
+      speakerEmails: data.speakerEmails,
+      calendarInvitedEmails: [],
       speakerProposalId: null,
       bannerImageUrl: normalizeNullableString(data.bannerImageUrl),
       bannerStoragePath: normalizeNullableString(data.bannerStoragePath),
