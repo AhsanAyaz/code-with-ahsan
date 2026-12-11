@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import { isValidIanaTimezone as isValidTzFromHelper } from "@/lib/events/timezone";
 import {
   normalizeEmail,
+  collectSpeakerInviteEmails,
   registrationDocId,
   slugifyTitle,
   resolveAudienceMeterUrl,
@@ -141,22 +142,60 @@ describe("computeSpotsRemaining", () => {
 });
 
 describe("toPublicEvent", () => {
-  it("strips all private fields and computes spotsRemaining + audienceMeterFeedbackUrl", () => {
-    const pub = toPublicEvent(makeBaseEventDoc());
+  it("strips all private fields including speaker emails and computes spotsRemaining + audienceMeterFeedbackUrl", () => {
+    const pub = toPublicEvent(
+      makeBaseEventDoc({
+        speakers: [
+          {
+            name: "Ahsan Ayaz",
+            role: "GDE Angular & AI",
+            email: "private-speaker@example.com",
+            profileUrl: "https://codewithahsan.dev",
+          },
+        ],
+        speakerEmails: ["cohost@example.com"],
+        calendarInvitedEmails: ["private-speaker@example.com", "cohost@example.com"],
+      })
+    );
 
     expect(pub).not.toHaveProperty("meetLink");
     expect(pub).not.toHaveProperty("googleCalendarEventId");
     expect(pub).not.toHaveProperty("hostCalendarEmail");
+    expect(pub).not.toHaveProperty("speakerEmails");
+    expect(pub).not.toHaveProperty("calendarInvitedEmails");
     expect(pub).not.toHaveProperty("bannerStoragePath");
     expect(pub).not.toHaveProperty("createdBy");
     expect(pub).not.toHaveProperty("updatedBy");
     expect(pub).not.toHaveProperty("remindersSent");
+    expect(pub.speakers).toEqual([
+      {
+        name: "Ahsan Ayaz",
+        role: "GDE Angular & AI",
+        profileUrl: "https://codewithahsan.dev",
+      },
+    ]);
+    expect(pub.speakers[0]).not.toHaveProperty("email");
 
     expect(pub.spotsRemaining).toBe(90);
     expect(pub.audienceMeterFeedbackUrl).toBe("https://app.audiencemeter.pro/s/123456");
     expect(pub.title).toBe("Building AI Agents");
     expect(pub.startAt).toBe("2026-12-15T14:00:00.000Z");
     expect(pub.endAt).toBe("2026-12-15T15:00:00.000Z");
+  });
+
+  it("collectSpeakerInviteEmails merges, deduplicates, and excludes host email", () => {
+    expect(
+      collectSpeakerInviteEmails({
+        speakers: [
+          { email: "  Alice@Example.com " },
+          { email: "" },
+          { email: "host@example.com" },
+        ],
+        speakerEmails: ["bob@example.com", "alice@example.com"],
+        extraEmails: ["BOB@example.com", "charlie@example.com"],
+        excludeEmail: "HOST@Example.com",
+      })
+    ).toEqual(["alice@example.com", "bob@example.com", "charlie@example.com"]);
   });
 
   it("handles unlimited capacity and over-subscribed capacity", () => {
@@ -262,6 +301,38 @@ describe("Zod schemas", () => {
     expect(parsed).toEqual({ title: "Updated Title" });
     expect(parsed).not.toHaveProperty("capacity");
     expect(parsed).not.toHaveProperty("type");
+  });
+
+  it("validates and normalizes speaker emails on speakers[] and speakerEmails", () => {
+    const parsed = CreateEventSchema.parse({
+      title: "Speaker Invite Test",
+      slug: "speaker-invite-test",
+      startAt: "2026-12-15T14:00:00Z",
+      timezone: "UTC",
+      speakers: [
+        { name: "Jane Doe", email: "  Jane@Example.COM " },
+        { name: "No Email Speaker", email: "   " },
+      ],
+      speakerEmails: ["CoHost@Example.com", "cohost@example.com"],
+    });
+
+    expect(parsed.speakers).toEqual([
+      { name: "Jane Doe", email: "jane@example.com" },
+      { name: "No Email Speaker" },
+    ]);
+    expect(parsed.speakerEmails).toEqual(["cohost@example.com"]);
+
+    expect(
+      UpdateEventSchema.safeParse({
+        speakers: [{ name: "Bad Email", email: "not-an-email" }],
+      }).success
+    ).toBe(false);
+
+    expect(
+      UpdateEventSchema.safeParse({
+        speakerEmails: ["not-an-email"],
+      }).success
+    ).toBe(false);
   });
 
   it("validates registration, RSVP, join, cancel, manual email, and media schemas", () => {

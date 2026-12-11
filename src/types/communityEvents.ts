@@ -23,9 +23,13 @@ export type FirestoreTimestampLike =
 export interface EventSpeaker {
   name: string;
   role?: string;
+  /** Private admin-only speaker email used for Google Calendar invites. Stripped by `toPublicEvent()`. */
+  email?: string;
   avatarUrl?: string;
   profileUrl?: string;
 }
+
+export type PublicEventSpeaker = Omit<EventSpeaker, "email">;
 
 export interface EventScreenshot {
   id: string;
@@ -79,6 +83,10 @@ export interface CommunityEventDoc {
   location: string | null;
   speaker?: string | null;
   speakers: EventSpeaker[];
+  /** Private admin-only additional speaker/co-host emails for Google Calendar invites. */
+  speakerEmails?: string[];
+  /** Private admin-only snapshot of speaker emails last synced to Google Calendar. */
+  calendarInvitedEmails?: string[];
   speakerProposalId: string | null;
   bannerImageUrl: string | null;
   bannerStoragePath: string | null;
@@ -122,7 +130,7 @@ export interface PublicCommunityEvent {
   durationMinutes: number;
   location: string | null;
   speaker: string | null;
-  speakers: EventSpeaker[];
+  speakers: PublicEventSpeaker[];
   speakerProposalId: string | null;
   bannerImageUrl: string | null;
   bodyMarkdown: string;
@@ -213,6 +221,35 @@ const optionalHttpUrlSchema = z
   .refine((v) => v === "" || isValidHttpUrl(v), "Must be a valid http(s) URL")
   .optional();
 
+const emailFormatSchema = z.string().email();
+
+const optionalSpeakerEmailSchema = z
+  .string()
+  .trim()
+  .max(320)
+  .refine(
+    (v) => v === "" || emailFormatSchema.safeParse(v).success,
+    "Must be a valid email address"
+  )
+  .transform((v) => (v === "" ? undefined : v.toLowerCase()))
+  .optional();
+
+const speakerEmailsListSchema = z
+  .array(z.string().trim().email("Must be a valid email address").max(320))
+  .max(20)
+  .transform((emails) => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const email of emails) {
+      const normalized = email.trim().toLowerCase();
+      if (normalized && !seen.has(normalized)) {
+        seen.add(normalized);
+        out.push(normalized);
+      }
+    }
+    return out;
+  });
+
 const nullableHttpUrlSchema = z
   .string()
   .trim()
@@ -246,12 +283,22 @@ export const RsvpStatusSchema = z.enum(["registered", "confirmed", "declined"]);
 
 export const WebinarEmailKindSchema = z.enum(["h24", "h1", "postEvent", "recap", "cancellation"]);
 
-export const EventSpeakerSchema = z.object({
-  name: z.string().trim().min(1, "Speaker name is required").max(120),
-  role: z.string().trim().max(160).optional(),
-  avatarUrl: optionalHttpUrlSchema,
-  profileUrl: optionalHttpUrlSchema,
-});
+export const EventSpeakerSchema = z
+  .object({
+    name: z.string().trim().min(1, "Speaker name is required").max(120),
+    role: z.string().trim().max(160).optional(),
+    email: optionalSpeakerEmailSchema,
+    avatarUrl: optionalHttpUrlSchema,
+    profileUrl: optionalHttpUrlSchema,
+  })
+  .transform((speaker): EventSpeaker => {
+    const cleaned: EventSpeaker = { name: speaker.name };
+    if (speaker.role) cleaned.role = speaker.role;
+    if (speaker.email) cleaned.email = speaker.email;
+    if (speaker.avatarUrl) cleaned.avatarUrl = speaker.avatarUrl;
+    if (speaker.profileUrl) cleaned.profileUrl = speaker.profileUrl;
+    return cleaned;
+  });
 
 export const EventScreenshotSchema = z.object({
   id: z.string().trim().min(1),
@@ -301,6 +348,7 @@ export const CreateEventSchema = z.object({
   location: z.string().trim().max(300).nullable().default("Online — Google Meet"),
   speaker: z.string().trim().max(200).nullable().optional(),
   speakers: z.array(EventSpeakerSchema).max(20).default([]),
+  speakerEmails: speakerEmailsListSchema.default([]),
   bannerImageUrl: nullableMediaUrlSchema,
   bannerStoragePath: z.string().trim().max(500).nullable().optional(),
   bodyMarkdown: z.string().max(100000).default(""),
@@ -347,6 +395,7 @@ export const UpdateEventSchema = z.object({
   location: z.string().trim().max(300).nullable().optional(),
   speaker: z.string().trim().max(200).nullable().optional(),
   speakers: z.array(EventSpeakerSchema).max(20).optional(),
+  speakerEmails: speakerEmailsListSchema.optional(),
   bannerImageUrl: nullableMediaUrlSchema,
   bannerStoragePath: z.string().trim().max(500).nullable().optional(),
   bodyMarkdown: z.string().max(100000).optional(),
@@ -511,6 +560,44 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+/**
+ * Collects and deduplicates speaker calendar invite emails (case-insensitively)
+ * from structured `speakers[].email`, persisted `speakerEmails`, and optional
+ * ad-hoc emails, optionally excluding the canonical host calendar email.
+ */
+export function collectSpeakerInviteEmails(input: {
+  speakers?: Array<{ email?: string | null }>;
+  speakerEmails?: string[] | null;
+  extraEmails?: string[] | null;
+  excludeEmail?: string | null;
+}): string[] {
+  const excluded = input.excludeEmail?.trim().toLowerCase() || null;
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  const push = (raw: string | null | undefined) => {
+    if (typeof raw !== "string") return;
+    const normalized = normalizeEmail(raw);
+    if (!normalized) return;
+    if (excluded && normalized === excluded) return;
+    if (seen.has(normalized)) return;
+    seen.add(normalized);
+    result.push(normalized);
+  };
+
+  for (const speaker of input.speakers ?? []) {
+    push(speaker.email);
+  }
+  for (const email of input.speakerEmails ?? []) {
+    push(email);
+  }
+  for (const email of input.extraEmails ?? []) {
+    push(email);
+  }
+
+  return result;
+}
+
 export function registrationDocId(eventId: string, email: string): string {
   const hash16 = sha256Hex(normalizeEmail(email)).slice(0, 16);
   return `${eventId}_${hash16}`;
@@ -579,12 +666,19 @@ export function timestampToIso(value: FirestoreTimestampLike | null | undefined)
 
 /**
  * Strips all private fields (`meetLink`, `googleCalendarEventId`, `hostCalendarEmail`,
- * `bannerStoragePath`, `createdBy`, `updatedBy`, `remindersSent`) and serializes
- * timestamps to ISO strings for public SSR/API responses.
+ * `speakerEmails`, `calendarInvitedEmails`, `speakers[].email`, `bannerStoragePath`,
+ * `createdBy`, `updatedBy`, `remindersSent`) and serializes timestamps to ISO strings
+ * for public SSR/API responses.
  */
 export function toPublicEvent(doc: CommunityEventDoc): PublicCommunityEvent {
   const registrationCount = doc.registrationCount ?? 0;
   const declinedCount = doc.declinedCount ?? 0;
+  const publicSpeakers: PublicEventSpeaker[] = (doc.speakers ?? []).map((s) => ({
+    name: s.name,
+    ...(s.role !== undefined ? { role: s.role } : {}),
+    ...(s.avatarUrl !== undefined ? { avatarUrl: s.avatarUrl } : {}),
+    ...(s.profileUrl !== undefined ? { profileUrl: s.profileUrl } : {}),
+  }));
   const screenshots: EventScreenshot[] = (doc.screenshots ?? []).map((shot) => ({
     id: shot.id,
     url: shot.url,
@@ -608,7 +702,7 @@ export function toPublicEvent(doc: CommunityEventDoc): PublicCommunityEvent {
     durationMinutes: doc.durationMinutes,
     location: doc.location ?? null,
     speaker: doc.speaker ?? null,
-    speakers: doc.speakers ?? [],
+    speakers: publicSpeakers,
     speakerProposalId: doc.speakerProposalId ?? null,
     bannerImageUrl: doc.bannerImageUrl ?? null,
     bodyMarkdown: doc.bodyMarkdown ?? "",

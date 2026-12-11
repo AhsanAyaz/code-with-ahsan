@@ -21,6 +21,7 @@ import { isSafePublicUrl } from "@/components/events/eventUtils";
 import { adminFetch, useAdminAccess } from "@/lib/adminAccess/client";
 import { useToast } from "@/contexts/ToastContext";
 import {
+  collectSpeakerInviteEmails,
   EVENT_SLUG_REGEX,
   isValidIanaTimezone,
   resolveAudienceMeterUrl,
@@ -40,7 +41,10 @@ import {
   extractAdminApiError,
   getAllIanaTimezones,
   getDefaultTimezone,
+  haveSameEmailSet,
+  isBasicValidEmail,
   mergeSyncedScreenshots,
+  parseSpeakerEmailsInput,
 } from "./eventAdminUtils";
 
 const MDEditor = dynamic(() => import("@uiw/react-md-editor"), { ssr: false });
@@ -127,7 +131,9 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
 
   // Meet & AudienceMeter
   const [meetLink, setMeetLink] = useState(event?.meetLink ?? "");
-  const [speakerEmailsText, setSpeakerEmailsText] = useState("");
+  const [speakerEmailsText, setSpeakerEmailsText] = useState(
+    (event?.speakerEmails ?? []).join(", ")
+  );
   const [audienceMeterPin, setAudienceMeterPin] = useState(event?.audienceMeterPin ?? "");
   const [audienceMeterUrl, setAudienceMeterUrl] = useState(event?.audienceMeterUrl ?? "");
 
@@ -181,6 +187,38 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
   const safeAudienceMeterUrl = isSafePublicUrl(resolvedAudienceMeter)
     ? resolvedAudienceMeter
     : null;
+
+  const parsedAdditionalSpeakerEmails = useMemo(
+    () => parseSpeakerEmailsInput(speakerEmailsText),
+    [speakerEmailsText]
+  );
+
+  const structuredSpeakerEmails = useMemo(
+    () => collectSpeakerInviteEmails({ speakers }),
+    [speakers]
+  );
+
+  const desiredSpeakerInviteEmails = useMemo(
+    () =>
+      collectSpeakerInviteEmails({
+        speakers,
+        speakerEmails: parsedAdditionalSpeakerEmails.valid,
+        excludeEmail: event?.hostCalendarEmail,
+      }),
+    [speakers, parsedAdditionalSpeakerEmails.valid, event?.hostCalendarEmail]
+  );
+
+  const calendarInvitedEmails = useMemo(
+    () => event?.calendarInvitedEmails ?? [],
+    [event?.calendarInvitedEmails]
+  );
+
+  const hasUnsyncedSpeakerInvites = useMemo(
+    () =>
+      Boolean(event?.googleCalendarEventId) &&
+      !haveSameEmailSet(desiredSpeakerInviteEmails, calendarInvitedEmails),
+    [event?.googleCalendarEventId, desiredSpeakerInviteEmails, calendarInvitedEmails]
+  );
 
   const scheduleWillResetReminders = useMemo(() => {
     if (mode !== "edit" || !event || event.status !== "published" || !computedStartDate) {
@@ -266,12 +304,25 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
         toast.error(`Speaker #${i + 1} needs a name (or remove the empty row).`);
         return null;
       }
+      const trimmedEmail = item.email?.trim() ?? "";
+      if (trimmedEmail && !isBasicValidEmail(trimmedEmail)) {
+        toast.error(`Speaker #${i + 1} has an invalid email address: ${trimmedEmail}`);
+        return null;
+      }
       sanitizedSpeakers.push({
         name,
         ...(item.role?.trim() ? { role: item.role.trim() } : {}),
+        ...(trimmedEmail ? { email: trimmedEmail.toLowerCase() } : {}),
         ...(item.avatarUrl?.trim() ? { avatarUrl: item.avatarUrl.trim() } : {}),
         ...(item.profileUrl?.trim() ? { profileUrl: item.profileUrl.trim() } : {}),
       });
+    }
+
+    if (parsedAdditionalSpeakerEmails.invalid.length > 0) {
+      toast.error(
+        `Invalid speaker calendar invite email: ${parsedAdditionalSpeakerEmails.invalid[0]}`
+      );
+      return null;
     }
 
     const sanitizedRecordings: EventRecording[] = [];
@@ -299,6 +350,7 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
       location: location.trim() || null,
       speaker: speaker.trim() || null,
       speakers: sanitizedSpeakers,
+      speakerEmails: parsedAdditionalSpeakerEmails.valid,
       bodyMarkdown,
       recapSummaryMarkdown: recapSummaryMarkdown.trim() ? recapSummaryMarkdown : null,
       recordingUrls: sanitizedRecordings,
@@ -367,11 +419,26 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
         remindersReset?: boolean;
       };
       handleEventSynced(data.event);
-      toast.success(
-        data.remindersReset
-          ? "Event updated! 24h & 1h reminder checkpoints reset for the new schedule."
-          : "Event saved!"
-      );
+      const nextDesired = collectSpeakerInviteEmails({
+        speakers: data.event.speakers,
+        speakerEmails: data.event.speakerEmails,
+        excludeEmail: data.event.hostCalendarEmail,
+      });
+      const pendingSpeakerSync =
+        Boolean(data.event.googleCalendarEventId) &&
+        !haveSameEmailSet(nextDesired, data.event.calendarInvitedEmails ?? []);
+
+      if (data.remindersReset) {
+        toast.success(
+          "Event updated! 24h & 1h reminder checkpoints reset for the new schedule."
+        );
+      } else if (pendingSpeakerSync) {
+        toast.success(
+          "Event saved! Click 'Sync changes to Calendar & Send Speaker Invites' to send invites to updated speakers."
+        );
+      } else {
+        toast.success("Event saved!");
+      }
     } catch {
       toast.error("Network error saving event.");
     } finally {
@@ -404,21 +471,10 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
       const patchData = (await patchRes.json()) as { event: CommunityEventDoc };
       handleEventSynced(patchData.event);
 
-      const speakerEmails =
-        action === "create"
-          ? speakerEmailsText
-              .split(",")
-              .map((email) => email.trim())
-              .filter(Boolean)
-          : undefined;
-
       const meetRes = await adminFetch(`/api/admin/events/${event.id}/meet`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          ...(speakerEmails && speakerEmails.length > 0 ? { speakerEmails } : {}),
-        }),
+        body: JSON.stringify({ action }),
       });
 
       if (!meetRes.ok) {
@@ -435,13 +491,30 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
         event: CommunityEventDoc;
         calendarEventId: string | null;
         meetLink: string | null;
+        invitedSpeakerEmails?: string[];
       };
+      const prevInvitedCount = (event.calendarInvitedEmails ?? []).length;
+      const invitedCount = (
+        meetData.invitedSpeakerEmails ??
+        meetData.event.calendarInvitedEmails ??
+        []
+      ).length;
       handleEventSynced(meetData.event);
-      toast.success(
-        action === "create"
-          ? "Google Meet & Calendar event created!"
-          : "Changes synced to Google Calendar!"
-      );
+      if (action === "create") {
+        toast.success(
+          invitedCount > 0
+            ? `Google Meet & Calendar event created! Calendar invite sent to ${invitedCount} speaker${invitedCount === 1 ? "" : "s"}.`
+            : "Google Meet & Calendar event created!"
+        );
+      } else if (invitedCount > 0) {
+        toast.success(
+          `Changes synced to Google Calendar and invite updated for ${invitedCount} speaker${invitedCount === 1 ? "" : "s"}!`
+        );
+      } else if (prevInvitedCount > 0) {
+        toast.success("Changes synced to Google Calendar and speaker invites updated!");
+      } else {
+        toast.success("Changes synced to Google Calendar!");
+      }
     } catch {
       setMeetError("Network error communicating with Google Calendar endpoint.");
       toast.error("Network error processing Meet action.");
@@ -814,12 +887,20 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
 
           {/* Structured Speakers */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium">Structured Speakers ({speakers.length})</span>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="text-sm font-medium block">
+                  Structured Speakers ({speakers.length})
+                </span>
+                <span className="text-xs text-base-content/50">
+                  Speaker emails stay private (never shown publicly) and are automatically invited
+                  on Google Calendar.
+                </span>
+              </div>
               <button
                 type="button"
-                className="btn btn-outline btn-xs gap-1"
-                onClick={() => setSpeakers((prev) => [...prev, { name: "", role: "" }])}
+                className="btn btn-outline btn-xs gap-1 shrink-0"
+                onClick={() => setSpeakers((prev) => [...prev, { name: "", role: "", email: "" }])}
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Speaker
@@ -829,60 +910,76 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
             {speakers.map((item, idx) => (
               <div
                 key={idx}
-                className="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-lg bg-base-100 border border-base-300 items-start"
+                className="space-y-2 p-3 rounded-lg bg-base-100 border border-base-300"
               >
-                <input
-                  type="text"
-                  className="input input-bordered input-sm md:col-span-3"
-                  placeholder="Speaker name *"
-                  value={item.name}
-                  onChange={(e) =>
-                    setSpeakers((prev) =>
-                      prev.map((s, i) => (i === idx ? { ...s, name: e.target.value } : s))
-                    )
-                  }
-                />
-                <input
-                  type="text"
-                  className="input input-bordered input-sm md:col-span-3"
-                  placeholder="Role / Title"
-                  value={item.role ?? ""}
-                  onChange={(e) =>
-                    setSpeakers((prev) =>
-                      prev.map((s, i) => (i === idx ? { ...s, role: e.target.value } : s))
-                    )
-                  }
-                />
-                <input
-                  type="url"
-                  className="input input-bordered input-sm md:col-span-3"
-                  placeholder="Profile URL (optional)"
-                  value={item.profileUrl ?? ""}
-                  onChange={(e) =>
-                    setSpeakers((prev) =>
-                      prev.map((s, i) => (i === idx ? { ...s, profileUrl: e.target.value } : s))
-                    )
-                  }
-                />
-                <input
-                  type="url"
-                  className="input input-bordered input-sm md:col-span-2"
-                  placeholder="Avatar URL"
-                  value={item.avatarUrl ?? ""}
-                  onChange={(e) =>
-                    setSpeakers((prev) =>
-                      prev.map((s, i) => (i === idx ? { ...s, avatarUrl: e.target.value } : s))
-                    )
-                  }
-                />
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm text-error md:col-span-1"
-                  aria-label="Remove speaker"
-                  onClick={() => setSpeakers((prev) => prev.filter((_, i) => i !== idx))}
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-start">
+                  <input
+                    type="text"
+                    className="input input-bordered input-sm md:col-span-4"
+                    placeholder="Speaker name *"
+                    value={item.name}
+                    onChange={(e) =>
+                      setSpeakers((prev) =>
+                        prev.map((s, i) => (i === idx ? { ...s, name: e.target.value } : s))
+                      )
+                    }
+                  />
+                  <input
+                    type="text"
+                    className="input input-bordered input-sm md:col-span-3"
+                    placeholder="Role / Title"
+                    value={item.role ?? ""}
+                    onChange={(e) =>
+                      setSpeakers((prev) =>
+                        prev.map((s, i) => (i === idx ? { ...s, role: e.target.value } : s))
+                      )
+                    }
+                  />
+                  <input
+                    type="email"
+                    className="input input-bordered input-sm md:col-span-4"
+                    placeholder="Email (private, for Calendar invite)"
+                    aria-label={`Speaker #${idx + 1} email`}
+                    value={item.email ?? ""}
+                    onChange={(e) =>
+                      setSpeakers((prev) =>
+                        prev.map((s, i) => (i === idx ? { ...s, email: e.target.value } : s))
+                      )
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm text-error md:col-span-1"
+                    aria-label="Remove speaker"
+                    onClick={() => setSpeakers((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  <input
+                    type="url"
+                    className="input input-bordered input-sm"
+                    placeholder="Profile URL (optional)"
+                    value={item.profileUrl ?? ""}
+                    onChange={(e) =>
+                      setSpeakers((prev) =>
+                        prev.map((s, i) => (i === idx ? { ...s, profileUrl: e.target.value } : s))
+                      )
+                    }
+                  />
+                  <input
+                    type="url"
+                    className="input input-bordered input-sm"
+                    placeholder="Avatar URL (optional)"
+                    value={item.avatarUrl ?? ""}
+                    onChange={(e) =>
+                      setSpeakers((prev) =>
+                        prev.map((s, i) => (i === idx ? { ...s, avatarUrl: e.target.value } : s))
+                      )
+                    }
+                  />
+                </div>
               </div>
             ))}
           </div>
@@ -993,11 +1090,41 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
               </div>
             </div>
 
+            {/* Speaker Calendar Invite Emails (always visible in create & edit modes) */}
+            <div className="space-y-2">
+              <div className="form-control">
+                <label className="label pb-1" htmlFor="speaker-calendar-emails">
+                  <span className="label-text text-xs font-medium">
+                    Additional Speaker / Co-host Calendar Invite Emails (optional, comma-separated)
+                  </span>
+                </label>
+                <input
+                  id="speaker-calendar-emails"
+                  type="text"
+                  className="input input-bordered input-sm w-full"
+                  placeholder="speaker@example.com, cohost@example.com"
+                  value={speakerEmailsText}
+                  onChange={(e) => setSpeakerEmailsText(e.target.value)}
+                />
+              </div>
+
+              {structuredSpeakerEmails.length > 0 && (
+                <div className="text-xs text-base-content/70 flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium">From Structured Speakers:</span>
+                  {structuredSpeakerEmails.map((email) => (
+                    <span key={email} className="badge badge-outline badge-xs font-mono">
+                      {email}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {mode === "edit" && event ? (
               <div className="space-y-3">
                 {event.googleCalendarEventId ? (
                   <>
-                    <div className="text-xs text-base-content/60 bg-base-100/60 rounded-lg p-2.5 space-y-1">
+                    <div className="text-xs text-base-content/60 bg-base-100/60 rounded-lg p-2.5 space-y-1.5">
                       <div>
                         <strong>Calendar Event ID:</strong>{" "}
                         <span className="font-mono break-all">{event.googleCalendarEventId}</span>
@@ -1007,10 +1134,39 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
                           <strong>Host Calendar:</strong> {event.hostCalendarEmail}
                         </div>
                       )}
+                      <div>
+                        <strong>Invited Speakers on Calendar:</strong>{" "}
+                        {calendarInvitedEmails.length > 0 ? (
+                          <span className="inline-flex flex-wrap gap-1 align-middle ml-1">
+                            {calendarInvitedEmails.map((email) => (
+                              <span
+                                key={email}
+                                className="badge badge-success badge-outline badge-xs font-mono"
+                              >
+                                {email}
+                              </span>
+                            ))}
+                          </span>
+                        ) : (
+                          <span>Host only (no speakers invited yet)</span>
+                        )}
+                      </div>
                     </div>
+
+                    {hasUnsyncedSpeakerInvites && (
+                      <div role="status" className="alert alert-info text-xs py-2">
+                        <span>
+                          Speaker invite list has unsynced changes. Click below to update Google
+                          Calendar and send invites.
+                        </span>
+                      </div>
+                    )}
+
                     <button
                       type="button"
-                      className="btn btn-outline btn-sm w-full gap-2"
+                      className={`btn btn-sm w-full gap-2 ${
+                        hasUnsyncedSpeakerInvites ? "btn-primary" : "btn-outline"
+                      }`}
                       disabled={meetLoading || !canSave}
                       onClick={() => void handleMeetAction("sync")}
                     >
@@ -1019,26 +1175,21 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
                       ) : (
                         <RefreshCw className="w-4 h-4" />
                       )}
-                      Sync changes to Calendar
+                      {desiredSpeakerInviteEmails.length > 0 || hasUnsyncedSpeakerInvites
+                        ? "Sync changes to Calendar & Send Speaker Invites"
+                        : "Sync changes to Calendar"}
                     </button>
                   </>
                 ) : (
                   <>
-                    <div className="form-control">
-                      <label className="label pb-1" htmlFor="speaker-calendar-emails">
-                        <span className="label-text text-xs">
-                          Speaker Calendar Invite Emails (optional, comma-separated)
-                        </span>
-                      </label>
-                      <input
-                        id="speaker-calendar-emails"
-                        type="text"
-                        className="input input-bordered input-sm w-full"
-                        placeholder="speaker@example.com, cohost@example.com"
-                        value={speakerEmailsText}
-                        onChange={(e) => setSpeakerEmailsText(e.target.value)}
-                      />
-                    </div>
+                    {desiredSpeakerInviteEmails.length > 0 && (
+                      <p className="text-xs text-base-content/70">
+                        Will send Google Calendar invites to{" "}
+                        <strong>{desiredSpeakerInviteEmails.length}</strong>{" "}
+                        {desiredSpeakerInviteEmails.length === 1 ? "speaker" : "speakers"}:{" "}
+                        <span className="font-mono">{desiredSpeakerInviteEmails.join(", ")}</span>
+                      </p>
+                    )}
                     <button
                       type="button"
                       className="btn btn-primary btn-sm w-full gap-2"
@@ -1057,8 +1208,8 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
               </div>
             ) : (
               <p className="text-xs text-base-content/60">
-                Save the event first to automatically create a Google Calendar event and Meet link,
-                or enter an existing Meet URL manually above.
+                Save the event first to automatically create a Google Calendar event, Meet link, and
+                send speaker calendar invites, or enter an existing Meet URL manually above.
               </p>
             )}
           </div>

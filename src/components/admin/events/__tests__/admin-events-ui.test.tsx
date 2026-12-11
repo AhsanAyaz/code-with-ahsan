@@ -51,7 +51,9 @@ import {
   formatEventDateTime,
   formatLocalTimestamp,
   getAllIanaTimezones,
+  haveSameEmailSet,
   mergeSyncedScreenshots,
+  parseSpeakerEmailsInput,
 } from "../eventAdminUtils";
 
 function makeSampleEvent(overrides: Partial<CommunityEventDoc> = {}): CommunityEventDoc {
@@ -253,5 +255,53 @@ describe("admin events UI helpers & components", () => {
     expect(modalHtml).toContain("Send confirmation email");
     expect(modalHtml).toContain("Bypass event capacity limit");
     expect(modalHtml).toContain("This event is still a Draft");
+  });
+
+  it("parses speaker invite emails and renders speaker email + calendar invite sync UI even after Calendar is linked", () => {
+    expect(
+      parseSpeakerEmailsInput("Jane@Example.com, cohost@example.com; invalid-email, jane@example.com")
+    ).toEqual({
+      valid: ["jane@example.com", "cohost@example.com"],
+      invalid: ["invalid-email"],
+    });
+    expect(haveSameEmailSet(["A@b.com", "c@d.com"], ["c@d.com", "a@b.com"])).toBe(true);
+    expect(haveSameEmailSet(["a@b.com"], ["a@b.com", "c@d.com"])).toBe(false);
+
+    authState.role = "admin";
+    const linkedWithUnsyncedSpeakerHtml = renderToStaticMarkup(
+      <EventEditorForm
+        mode="edit"
+        event={makeSampleEvent({
+          googleCalendarEventId: "cal-evt-1",
+          speakers: [{ name: "Guest Speaker", role: "Staff Eng", email: "guest@example.com" }],
+          speakerEmails: ["cohost@example.com"],
+          calendarInvitedEmails: [],
+        })}
+      />
+    );
+
+    expect(linkedWithUnsyncedSpeakerHtml).toContain('id="speaker-calendar-emails"');
+    expect(linkedWithUnsyncedSpeakerHtml).toContain("guest@example.com");
+    expect(linkedWithUnsyncedSpeakerHtml).toContain("cohost@example.com");
+    expect(linkedWithUnsyncedSpeakerHtml).toContain("Speaker invite list has unsynced changes");
+    expect(linkedWithUnsyncedSpeakerHtml).toContain(
+      "Sync changes to Calendar &amp; Send Speaker Invites"
+    );
+
+    const linkedAlreadyInvitedHtml = renderToStaticMarkup(
+      <EventEditorForm
+        mode="edit"
+        event={makeSampleEvent({
+          googleCalendarEventId: "cal-evt-1",
+          speakers: [{ name: "Guest Speaker", role: "Staff Eng", email: "guest@example.com" }],
+          speakerEmails: [],
+          calendarInvitedEmails: ["guest@example.com"],
+        })}
+      />
+    );
+
+    expect(linkedAlreadyInvitedHtml).toContain("Invited Speakers on Calendar:");
+    expect(linkedAlreadyInvitedHtml).toContain("guest@example.com");
+    expect(linkedAlreadyInvitedHtml).not.toContain("Speaker invite list has unsynced changes");
   });
 });

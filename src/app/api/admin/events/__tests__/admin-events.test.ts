@@ -927,9 +927,107 @@ describe("POST /api/admin/events/[eventId]/meet", () => {
     expect(res.status).toBe(200);
     expect(mockUpdateWebinarCalendarEvent).toHaveBeenCalledWith(
       "cal-existing",
-      expect.objectContaining({ title: "Webinar ev-sync" }),
+      expect.objectContaining({
+        title: "Webinar ev-sync",
+        speakerEmails: [],
+        notifyAttendees: false,
+      }),
       "ahsan.ubitian@gmail.com"
     );
+  });
+
+  it("collects structured speaker emails + speakerEmails on create and persists calendarInvitedEmails", async () => {
+    seedEvent("ev-meet-speakers", {
+      googleCalendarEventId: null,
+      meetLink: null,
+      hostCalendarEmail: null,
+      speakers: [
+        { name: "Jane Speaker", role: "GDE", email: "jane@example.com" },
+        { name: "Host", email: "ahsan.ubitian@gmail.com" },
+      ],
+      speakerEmails: ["cohost@example.com"],
+    });
+
+    const res = await meetPOST(
+      makeRequest("http://localhost/api/admin/events/ev-meet-speakers/meet", "POST", {
+        action: "create",
+      }),
+      eventParams("ev-meet-speakers")
+    );
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(mockCreateWebinarCalendarEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: "ev-meet-speakers",
+        speakerEmails: ["jane@example.com", "ahsan.ubitian@gmail.com", "cohost@example.com"],
+      })
+    );
+    expect(json.invitedSpeakerEmails).toEqual(["jane@example.com", "cohost@example.com"]);
+    expect(json.event.calendarInvitedEmails).toEqual(["jane@example.com", "cohost@example.com"]);
+  });
+
+  it("syncs newly added speaker emails to an existing Calendar event and notifies when speakers are removed", async () => {
+    seedEvent("ev-sync-speakers", {
+      googleCalendarEventId: "cal-existing-2",
+      meetLink: "https://meet.google.com/existing",
+      hostCalendarEmail: "ahsan.ubitian@gmail.com",
+      speakers: [{ name: "Guest Speaker", email: "guest@example.com" }],
+      speakerEmails: ["cohost@example.com"],
+      calendarInvitedEmails: [],
+    });
+
+    const addRes = await meetPOST(
+      makeRequest("http://localhost/api/admin/events/ev-sync-speakers/meet", "POST", {
+        action: "sync",
+      }),
+      eventParams("ev-sync-speakers")
+    );
+
+    expect(addRes.status).toBe(200);
+    const addJson = await addRes.json();
+    expect(mockUpdateWebinarCalendarEvent).toHaveBeenCalledWith(
+      "cal-existing-2",
+      expect.objectContaining({
+        speakerEmails: ["guest@example.com", "cohost@example.com"],
+        notifyAttendees: true,
+      }),
+      "ahsan.ubitian@gmail.com"
+    );
+    expect(addJson.invitedSpeakerEmails).toEqual(["guest@example.com", "cohost@example.com"]);
+    expect(addJson.event.calendarInvitedEmails).toEqual([
+      "guest@example.com",
+      "cohost@example.com",
+    ]);
+
+    // Now remove all speakers via PATCH and sync -> should still notify Calendar attendees of removal
+    await patchEventPATCH(
+      makeRequest("http://localhost/api/admin/events/ev-sync-speakers", "PATCH", {
+        speakers: [{ name: "Guest Speaker" }],
+        speakerEmails: [],
+      }),
+      eventParams("ev-sync-speakers")
+    );
+
+    mockUpdateWebinarCalendarEvent.mockClear();
+    const removeRes = await meetPOST(
+      makeRequest("http://localhost/api/admin/events/ev-sync-speakers/meet", "POST", {
+        action: "sync",
+      }),
+      eventParams("ev-sync-speakers")
+    );
+
+    expect(removeRes.status).toBe(200);
+    const removeJson = await removeRes.json();
+    expect(mockUpdateWebinarCalendarEvent).toHaveBeenCalledWith(
+      "cal-existing-2",
+      expect.objectContaining({
+        speakerEmails: [],
+        notifyAttendees: true,
+      }),
+      "ahsan.ubitian@gmail.com"
+    );
+    expect(removeJson.event.calendarInvitedEmails).toEqual([]);
   });
 });
 
@@ -987,6 +1085,33 @@ describe("POST /api/admin/events/[eventId]/cancel", () => {
     );
     expect(mockRevalidatePath).toHaveBeenCalledWith("/events");
     expect(mockRevalidatePath).toHaveBeenCalledWith("/events/webinar-ev-cancel");
+  });
+
+  it("notifies invited speakers when cancelling and deleting a Calendar event", async () => {
+    seedEvent("ev-cancel-speaker", {
+      status: "published",
+      registrationEnabled: true,
+      googleCalendarEventId: "cal-cancel-speaker",
+      calendarInvitedEmails: ["speaker@example.com"],
+    });
+
+    actAs("admin");
+    const res = await cancelPOST(
+      makeRequest("http://localhost/api/admin/events/ev-cancel-speaker/cancel", "POST", {
+        deleteCalendarEvent: true,
+        sendCancellationEmail: false,
+      }),
+      eventParams("ev-cancel-speaker")
+    );
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(mockDeleteWebinarCalendarEvent).toHaveBeenCalledWith(
+      "cal-cancel-speaker",
+      "ahsan.ubitian@gmail.com",
+      { notifyAttendees: true }
+    );
+    expect(json.event.calendarInvitedEmails).toEqual([]);
   });
 });
 

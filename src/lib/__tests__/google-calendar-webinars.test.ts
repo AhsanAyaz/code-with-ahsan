@@ -464,6 +464,92 @@ describe("google-calendar webinar helpers", () => {
       expect(mockSetCredentials).not.toHaveBeenCalled();
       expect(mockEventsPatch).not.toHaveBeenCalled();
     });
+
+    it("patches attendees and sets sendUpdates='all' when speakerEmails are provided", async () => {
+      mockProfiles.push({
+        id: "admin-doc-1",
+        uid: "admin-uid-1",
+        email: "admin@codewithahsan.dev",
+        isAdmin: true,
+        googleCalendarRefreshToken: encryptTestToken("admin-token"),
+      });
+
+      mockEventsPatch.mockResolvedValueOnce({ data: { id: "gcal-webinar-123" } });
+
+      const startAt = new Date("2026-12-21T15:00:00.000Z");
+      const endAt = new Date("2026-12-21T16:30:00.000Z");
+
+      const ok = await updateWebinarCalendarEvent("gcal-webinar-123", {
+        title: "With Speaker",
+        description: "Updated with guest speaker",
+        startAt,
+        endAt,
+        timezone: "UTC",
+        speakerEmails: [
+          "speaker@example.com",
+          "SPEAKER@example.com",
+          "admin@codewithahsan.dev",
+          "cohost@example.com",
+        ],
+      });
+
+      expect(ok).toBe(true);
+      expect(mockEventsPatch).toHaveBeenCalledWith({
+        calendarId: "primary",
+        eventId: "gcal-webinar-123",
+        sendUpdates: "all",
+        requestBody: {
+          summary: "With Speaker",
+          description: "Updated with guest speaker",
+          start: { dateTime: startAt.toISOString(), timeZone: "UTC" },
+          end: { dateTime: endAt.toISOString(), timeZone: "UTC" },
+          attendees: [
+            { email: "admin@codewithahsan.dev" },
+            { email: "speaker@example.com" },
+            { email: "cohost@example.com" },
+          ],
+        },
+      });
+    });
+
+    it("supports removing all speakers with notifyAttendees=true", async () => {
+      mockProfiles.push({
+        id: "admin-doc-1",
+        uid: "admin-uid-1",
+        email: "admin@codewithahsan.dev",
+        isAdmin: true,
+        googleCalendarRefreshToken: encryptTestToken("admin-token"),
+      });
+
+      mockEventsPatch.mockResolvedValueOnce({ data: { id: "gcal-webinar-123" } });
+
+      const startAt = new Date("2026-12-21T15:00:00.000Z");
+      const endAt = new Date("2026-12-21T16:30:00.000Z");
+
+      const ok = await updateWebinarCalendarEvent("gcal-webinar-123", {
+        title: "Host Only Now",
+        description: "Speaker removed",
+        startAt,
+        endAt,
+        timezone: "UTC",
+        speakerEmails: [],
+        notifyAttendees: true,
+      });
+
+      expect(ok).toBe(true);
+      expect(mockEventsPatch).toHaveBeenCalledWith({
+        calendarId: "primary",
+        eventId: "gcal-webinar-123",
+        sendUpdates: "all",
+        requestBody: {
+          summary: "Host Only Now",
+          description: "Speaker removed",
+          start: { dateTime: startAt.toISOString(), timeZone: "UTC" },
+          end: { dateTime: endAt.toISOString(), timeZone: "UTC" },
+          attendees: [{ email: "admin@codewithahsan.dev" }],
+        },
+      });
+    });
   });
 
   describe("deleteWebinarCalendarEvent", () => {
@@ -532,6 +618,29 @@ describe("google-calendar webinar helpers", () => {
 
       const ok = await deleteWebinarCalendarEvent("gcal-webinar-123");
       expect(ok).toBe(false);
+    });
+
+    it("calls calendar.events.delete with sendUpdates='all' when notifyAttendees is true", async () => {
+      mockProfiles.push({
+        id: "admin-doc-1",
+        uid: "admin-uid-1",
+        email: "admin@codewithahsan.dev",
+        isAdmin: true,
+        googleCalendarRefreshToken: encryptTestToken("admin-token"),
+      });
+
+      mockEventsDelete.mockResolvedValueOnce({});
+
+      const ok = await deleteWebinarCalendarEvent("gcal-webinar-123", undefined, {
+        notifyAttendees: true,
+      });
+
+      expect(ok).toBe(true);
+      expect(mockEventsDelete).toHaveBeenCalledWith({
+        calendarId: "primary",
+        eventId: "gcal-webinar-123",
+        sendUpdates: "all",
+      });
     });
 
     it("early-returns false for blank calendarEventId without looking up OAuth tokens", async () => {

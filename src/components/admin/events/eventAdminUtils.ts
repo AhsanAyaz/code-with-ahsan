@@ -155,6 +155,53 @@ export function mergeSyncedScreenshots(
   });
 }
 
+/** Simple client-side email check (authoritative validation runs via Zod on the API). */
+const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function isBasicValidEmail(value: string): boolean {
+  return SIMPLE_EMAIL_REGEX.test(value.trim());
+}
+
+/**
+ * Splits a comma/semicolon/newline-separated string of speaker invite emails
+ * into deduplicated lowercase valid emails and invalid entries.
+ */
+export function parseSpeakerEmailsInput(raw: string): { valid: string[]; invalid: string[] } {
+  const tokens = raw
+    .split(/[\s,;]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  const invalid: string[] = [];
+
+  for (const token of tokens) {
+    const normalized = token.toLowerCase();
+    if (!isBasicValidEmail(normalized)) {
+      invalid.push(token);
+      continue;
+    }
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      valid.push(normalized);
+    }
+  }
+
+  return { valid, invalid };
+}
+
+/** Compares two email arrays as case-insensitive sets. */
+export function haveSameEmailSet(a: string[], b: string[]): boolean {
+  const setA = new Set(a.map((e) => e.trim().toLowerCase()).filter(Boolean));
+  const setB = new Set(b.map((e) => e.trim().toLowerCase()).filter(Boolean));
+  if (setA.size !== setB.size) return false;
+  for (const email of setA) {
+    if (!setB.has(email)) return false;
+  }
+  return true;
+}
+
 /** Extracts a user-friendly error message from an admin API response. */
 export async function extractAdminApiError(res: Response, fallback: string): Promise<string> {
   if (res.status === 403) {
