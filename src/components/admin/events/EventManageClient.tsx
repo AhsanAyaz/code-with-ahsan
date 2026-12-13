@@ -2,15 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ExternalLink, Mail, Pencil, Users } from "lucide-react";
+import { ArrowLeft, Award, ExternalLink, Mail, Pencil, Users } from "lucide-react";
 import { adminFetch } from "@/lib/adminAccess/client";
 import type { CommunityEventDoc } from "@/types/communityEvents";
+import EventCertificatesTab from "./EventCertificatesTab";
 import EventEditorForm from "./EventEditorForm";
 import EventEmailsTab from "./EventEmailsTab";
 import EventRegistrationsTab from "./EventRegistrationsTab";
 import { EVENT_STATUS_META, extractAdminApiError, formatEventDateTime } from "./eventAdminUtils";
 
-type ManageTab = "details" | "registrations" | "emails";
+type ManageTab = "details" | "registrations" | "emails" | "certificates";
 
 interface EventManageClientProps {
   eventId: string;
@@ -122,7 +123,7 @@ export default function EventManageClient({ eventId }: EventManageClientProps) {
         </div>
       </div>
 
-      {/* 3-Tab Navigation */}
+      {/* Tab Navigation */}
       <div role="tablist" className="tabs tabs-boxed bg-base-200 p-1.5 w-full sm:w-fit flex-wrap">
         <button
           type="button"
@@ -155,6 +156,16 @@ export default function EventManageClient({ eventId }: EventManageClientProps) {
           <Mail className="w-4 h-4" />
           Emails &amp; Reminders
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "certificates"}
+          className={`tab gap-2 font-medium ${activeTab === "certificates" ? "tab-active bg-primary text-primary-content rounded-md" : ""}`}
+          onClick={() => setActiveTab("certificates")}
+        >
+          <Award className="w-4 h-4" />
+          Certificates
+        </button>
       </div>
 
       {/* Tab Content */}
@@ -180,6 +191,8 @@ export default function EventManageClient({ eventId }: EventManageClientProps) {
       {activeTab === "emails" && (
         <EventEmailsTab event={event} onEventUpdated={setEvent} onRefreshEvent={fetchEvent} />
       )}
+
+      {activeTab === "certificates" && <EventCertificatesTab event={event} />}
     </div>
   );
 }
