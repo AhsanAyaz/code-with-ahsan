@@ -2,6 +2,11 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   transpilePackages: ["@loupeink/web-sdk"],
+  // Certificate renderer reads these from disk at runtime.
+  outputFileTracingIncludes: {
+    "/api/certificates/**": ["./src/assets/fonts/**", "./public/static/images/logo-squared.png"],
+    "/api/admin/events/**": ["./src/assets/fonts/**", "./public/static/images/logo-squared.png"],
+  },
   images: {
     unoptimized: true,
     remotePatterns: [
