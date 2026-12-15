@@ -36,9 +36,9 @@ describe("/api/cron/webinar-reminders", () => {
     vi.restoreAllMocks();
   });
 
-  it("exports dynamic = 'force-dynamic' and maxDuration = 300", () => {
+  it("exports dynamic = 'force-dynamic' and maxDuration = 60", () => {
     expect(dynamic).toBe("force-dynamic");
-    expect(maxDuration).toBe(300);
+    expect(maxDuration).toBe(60);
   });
 
   it("returns 503 when CRON_SECRET is not configured", async () => {

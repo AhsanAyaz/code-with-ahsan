@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { runScheduledEventReminders } from "@/lib/events/reminders";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 300;
+export const maxDuration = 60;
 
 function isAuthorizedCronRequest(request: NextRequest, expectedSecret: string): boolean {
   const authHeader = request.headers.get("authorization");
