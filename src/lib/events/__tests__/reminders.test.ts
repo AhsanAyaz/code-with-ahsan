@@ -336,18 +336,18 @@ describe("webinar reminders & lifecycle runner", () => {
     vi.restoreAllMocks();
   });
 
-  describe("24h reminder window ([now + 22h, now + 25h])", () => {
+  describe("24h reminder window ([now + 12h, now + 25h])", () => {
     it("sends only to non-declined registrants missing emailsSent.h24At, stamps ok:true only, and updates remindersSent.h24At", async () => {
       seedEvent({
         id: "evt_24h",
         startAt: offsetMinutes(NOW, 23 * 60),
         endAt: offsetMinutes(NOW, 24 * 60),
       });
-      // Outside window (21h -> too close, 26h -> too far) and disabled toggle
+      // Outside window (11h -> too close, 26h -> too far) and disabled toggle
       seedEvent({
         id: "evt_too_close",
-        startAt: offsetMinutes(NOW, 21 * 60),
-        endAt: offsetMinutes(NOW, 22 * 60),
+        startAt: offsetMinutes(NOW, 11 * 60),
+        endAt: offsetMinutes(NOW, 12 * 60),
       });
       seedEvent({
         id: "evt_too_far",
@@ -472,7 +472,7 @@ describe("webinar reminders & lifecycle runner", () => {
     });
   });
 
-  describe("1h reminder window ([now + 15m, now + 90m])", () => {
+  describe("1h reminder window ([now + 5m, now + 90m])", () => {
     it("sends h1 reminder to late registrants without h24At and skips declined registrants", async () => {
       seedEvent({
         id: "evt_1h",
@@ -518,7 +518,7 @@ describe("webinar reminders & lifecycle runner", () => {
     });
   });
 
-  describe("post-event AudienceMeter feedback ([now - 6h, now - 30m])", () => {
+  describe("post-event AudienceMeter feedback ([now - 24h, now - 30m])", () => {
     it("fires for manually completed events, targets attended === true only, and skips events without AudienceMeter config", async () => {
       // Manually marked "completed" 45 minutes after wrap-up
       seedEvent({
@@ -619,6 +619,41 @@ describe("webinar reminders & lifecycle runner", () => {
 
       const noAmEvent = state.events.get("evt_no_am") as unknown as CommunityEventDoc;
       expect(noAmEvent.remindersSent.postEventAt).toBeUndefined();
+    });
+
+    it("catches up post-event feedback up to 24h after endAt and skips events ended >24h ago", async () => {
+      seedEvent({
+        id: "evt_within_24h",
+        status: "completed",
+        startAt: offsetMinutes(NOW, -21 * 60),
+        endAt: offsetMinutes(NOW, -20 * 60),
+        audienceMeterPin: "242424",
+      });
+      seedEvent({
+        id: "evt_past_24h",
+        status: "completed",
+        startAt: offsetMinutes(NOW, -26 * 60),
+        endAt: offsetMinutes(NOW, -25 * 60),
+        audienceMeterPin: "252525",
+      });
+      seedRegistration({
+        id: "reg_20h",
+        eventId: "evt_within_24h",
+        email: "latefeedback@example.com",
+        attended: true,
+      });
+      seedRegistration({
+        id: "reg_25h",
+        eventId: "evt_past_24h",
+        email: "toolate@example.com",
+        attended: true,
+      });
+
+      const summary = await runScheduledEventReminders(NOW);
+      expect(summary.postEventEvents).toBe(1);
+      expect(summary.totalSent).toBe(1);
+      expect(mockSendFeedbackBatch).toHaveBeenCalledTimes(1);
+      expect(mockSendFeedbackBatch.mock.calls[0][0].id).toBe("evt_within_24h");
     });
   });
 

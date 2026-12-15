@@ -329,9 +329,9 @@ async function runReminderPass(
 
 /**
  * Runs the four idempotent scheduled webinar lifecycle passes:
- * 1. 24h reminders (`startAt` in `[now + 22h, now + 25h]`)
- * 2. 1h reminders (`startAt` in `[now + 15m, now + 90m]`)
- * 3. Post-event AudienceMeter feedback (`status in ["published", "completed"]`, `endAt` in `[now - 6h, now - 30m]`)
+ * 1. 24h reminders (`startAt` in `[now + 12h, now + 25h]`)
+ * 2. 1h reminders (`startAt` in `[now + 5m, now + 90m]`)
+ * 3. Post-event AudienceMeter feedback (`status in ["published", "completed"]`, `endAt` in `[now - 24h, now - 30m]`)
  * 4. Auto-complete (`status == "published"`, `endAt < now - 120m`)
  */
 export async function runScheduledEventReminders(
@@ -340,8 +340,8 @@ export async function runScheduledEventReminders(
   const nowMs = now.getTime();
   const nowTs = Timestamp.fromDate(now);
 
-  // Pass 1: 24h reminders [now + 22h, now + 25h]
-  const h24MinMs = nowMs + 22 * HOUR_MS;
+  // Pass 1: 24h reminders [now + 12h, now + 25h]
+  const h24MinMs = nowMs + 12 * HOUR_MS;
   const h24MaxMs = nowMs + 25 * HOUR_MS;
   const h24Snap = await db
     .collection(COMMUNITY_EVENTS_COLLECTION)
@@ -360,8 +360,8 @@ export async function runScheduledEventReminders(
       isWithinRange(timestampToDate(event.startAt), h24MinMs, h24MaxMs)
   );
 
-  // Pass 2: 1h reminders [now + 15m, now + 90m]
-  const h1MinMs = nowMs + 15 * MINUTE_MS;
+  // Pass 2: 1h reminders [now + 5m, now + 90m]
+  const h1MinMs = nowMs + 5 * MINUTE_MS;
   const h1MaxMs = nowMs + 90 * MINUTE_MS;
   const h1Snap = await db
     .collection(COMMUNITY_EVENTS_COLLECTION)
@@ -380,8 +380,8 @@ export async function runScheduledEventReminders(
       isWithinRange(timestampToDate(event.startAt), h1MinMs, h1MaxMs)
   );
 
-  // Pass 3: Post-event AudienceMeter feedback [now - 6h, now - 30m]
-  const postMinMs = nowMs - 6 * HOUR_MS;
+  // Pass 3: Post-event AudienceMeter feedback [now - 24h, now - 30m]
+  const postMinMs = nowMs - 24 * HOUR_MS;
   const postMaxMs = nowMs - 30 * MINUTE_MS;
   const postEventSnap = await db
     .collection(COMMUNITY_EVENTS_COLLECTION)

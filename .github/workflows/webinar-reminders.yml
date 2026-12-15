@@ -1,11 +1,10 @@
-name: Webinar Reminders & Lifecycle
+name: Webinar Reminders & Lifecycle (Manual)
 
 on:
-  # Run every 30 minutes for 24h/1h reminders, post-event AudienceMeter feedback, and auto-completion
-  schedule:
-    - cron: '*/30 * * * *'
-
-  # Allow manual trigger from GitHub Actions tab for testing
+  # Scheduled execution runs every 15 minutes via Google Cloud Scheduler
+  # (job `cwa-webinar-reminders` -> POST https://www.codewithahsan.dev/api/cron/webinar-reminders)
+  # because GitHub Actions `schedule` crons can be delayed by 12-17+ hours.
+  # Keep workflow_dispatch here for manual fallback/testing from GitHub Actions.
   workflow_dispatch:
 
 concurrency:

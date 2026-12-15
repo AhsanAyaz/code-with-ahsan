@@ -20,7 +20,7 @@ import {
 } from "../../shared";
 
 export const runtime = "nodejs";
-export const maxDuration = 300;
+export const maxDuration = 60;
 
 type RouteContext = { params: Promise<{ eventId: string }> };
 
