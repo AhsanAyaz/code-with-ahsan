@@ -195,6 +195,7 @@ export default async function EventDetailPage({ params }: PageProps) {
                 slug={event.slug}
                 eventTitle={event.title}
                 spotsRemaining={event.spotsRemaining ?? null}
+                buttonText="Register"
               />
             )}
           </div>
