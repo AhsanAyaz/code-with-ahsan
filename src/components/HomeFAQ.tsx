@@ -44,6 +44,10 @@ function buildFaqs(memberCount: number) {
   ];
 }
 
+export function getNextOpenAccordionIndex(current: number | null, clicked: number): number | null {
+  return current === clicked ? null : clicked;
+}
+
 export default function HomeFAQ() {
   const [memberCount, setMemberCount] = useState<number>(socialReach.discord.count);
   const [openIndex, setOpenIndex] = useState<number | null>(null);
@@ -74,19 +78,14 @@ export default function HomeFAQ() {
   const faqs = buildFaqs(memberCount);
 
   const toggleAccordion = (index: number) => {
-    setOpenIndex((prev) => (prev === index ? null : index));
+    setOpenIndex((prev) => getNextOpenAccordionIndex(prev, index));
   };
 
   return (
-    <section
-      id="faq"
-      className="py-16 page-padding bg-base-200 border-t border-base-300"
-    >
+    <section id="faq" className="py-16 page-padding bg-base-200 border-t border-base-300">
       <div className="max-w-3xl mx-auto">
         <div className="text-center mb-10">
-          <h2 className="text-3xl md:text-4xl font-bold text-base-content mb-2">
-            Got Questions?
-          </h2>
+          <h2 className="text-3xl md:text-4xl font-bold text-base-content mb-2">Got Questions?</h2>
           <p className="text-base-content/60 text-sm">
             Everything you need to know about the CodeWithAhsan community.
           </p>
@@ -109,7 +108,7 @@ export default function HomeFAQ() {
                     aria-expanded={isOpen}
                     aria-controls={panelId}
                     onClick={() => toggleAccordion(index)}
-                    className="w-full flex items-center justify-between gap-4 p-4 md:p-5 text-left font-semibold text-base-content transition-colors hover:bg-base-200/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+                    className="w-full cursor-pointer flex items-center justify-between gap-4 p-4 md:p-5 text-left font-semibold text-base-content transition-colors hover:bg-base-200/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
                   >
                     <span>{faq.question}</span>
                     <svg
@@ -123,11 +122,7 @@ export default function HomeFAQ() {
                       strokeWidth={2}
                       aria-hidden="true"
                     >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M19 9l-7 7-7-7"
-                      />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
                     </svg>
                   </button>
                 </h3>
@@ -147,10 +142,7 @@ export default function HomeFAQ() {
           })}
         </div>
         <div className="text-center mt-8">
-          <Link
-            href="https://discord.gg/KSPpuxD8SG"
-            className="btn btn-primary"
-          >
+          <Link href="https://discord.gg/KSPpuxD8SG" className="btn btn-primary">
             Explore the Community
           </Link>
         </div>

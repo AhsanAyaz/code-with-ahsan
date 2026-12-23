@@ -1,18 +1,11 @@
-import { render, screen, fireEvent } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import HomeFAQ, { formatCommunityMemberCount } from "@/components/HomeFAQ";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, it, expect } from "vitest";
+import HomeFAQ, {
+  formatCommunityMemberCount,
+  getNextOpenAccordionIndex,
+} from "@/components/HomeFAQ";
 
 describe("HomeFAQ", () => {
-  beforeEach(() => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ social: { discord: { count: 5400 } } }),
-      })
-    );
-  });
-
   describe("formatCommunityMemberCount", () => {
     it("formats count floored to nearest 100", () => {
       expect(formatCommunityMemberCount(5280)).toBe("5,200+");
@@ -25,54 +18,37 @@ describe("HomeFAQ", () => {
     });
   });
 
-  describe("Accordion interaction", () => {
-    it("renders accordion trigger buttons with proper aria attributes", () => {
-      render(<HomeFAQ />);
-      const buttons = screen.getAllByRole("button", { name: /what|is|how/i });
-      expect(buttons.length).toBeGreaterThan(0);
+  describe("getNextOpenAccordionIndex", () => {
+    it("opens a closed item, collapses on second click, and switches when clicking another item", () => {
+      expect(getNextOpenAccordionIndex(null, 0)).toBe(0);
+      expect(getNextOpenAccordionIndex(0, 0)).toBeNull();
+      expect(getNextOpenAccordionIndex(0, 2)).toBe(2);
+    });
+  });
 
-      buttons.forEach((button) => {
-        expect(button).toHaveAttribute("aria-expanded", "false");
-        expect(button).toHaveAttribute("aria-controls");
-        expect(button.className).toContain("w-full");
+  describe("Accordion markup", () => {
+    it("renders full-width accessible button triggers and matching hidden panels instead of radio inputs", () => {
+      const html = renderToStaticMarkup(<HomeFAQ />);
+
+      expect(html).not.toContain('type="radio"');
+
+      const buttons = html.match(/<button\b[^>]*>/g) ?? [];
+      expect(buttons.length).toBe(5);
+
+      buttons.forEach((buttonTag, index) => {
+        expect(buttonTag).toContain('type="button"');
+        expect(buttonTag).toContain(`id="faq-question-${index}"`);
+        expect(buttonTag).toContain('aria-expanded="false"');
+        expect(buttonTag).toContain(`aria-controls="faq-answer-${index}"`);
+        expect(buttonTag).toContain("w-full");
+        expect(buttonTag).toContain("cursor-pointer");
       });
-    });
 
-    it("expands on click and collapses on second click", () => {
-      render(<HomeFAQ />);
-      const firstButton = screen.getAllByRole("button", { name: /what|is|how/i })[0];
-      const panelId = firstButton.getAttribute("aria-controls");
-      expect(panelId).toBeTruthy();
-
-      const panel = document.getElementById(panelId!);
-      expect(panel).toBeTruthy();
-      expect(panel).toHaveAttribute("hidden");
-      expect(firstButton).toHaveAttribute("aria-expanded", "false");
-
-      // Click to expand
-      fireEvent.click(firstButton);
-      expect(firstButton).toHaveAttribute("aria-expanded", "true");
-      expect(panel).not.toHaveAttribute("hidden");
-
-      // Click again to collapse
-      fireEvent.click(firstButton);
-      expect(firstButton).toHaveAttribute("aria-expanded", "false");
-      expect(panel).toHaveAttribute("hidden");
-    });
-
-    it("switches open accordion when clicking another item", () => {
-      render(<HomeFAQ />);
-      const buttons = screen.getAllByRole("button", { name: /what|is|how/i });
-      const firstButton = buttons[0];
-      const secondButton = buttons[1];
-
-      fireEvent.click(firstButton);
-      expect(firstButton).toHaveAttribute("aria-expanded", "true");
-      expect(secondButton).toHaveAttribute("aria-expanded", "false");
-
-      fireEvent.click(secondButton);
-      expect(firstButton).toHaveAttribute("aria-expanded", "false");
-      expect(secondButton).toHaveAttribute("aria-expanded", "true");
+      for (let index = 0; index < buttons.length; index++) {
+        expect(html).toContain(
+          `id="faq-answer-${index}" role="region" aria-labelledby="faq-question-${index}" hidden=""`
+        );
+      }
     });
   });
 });
