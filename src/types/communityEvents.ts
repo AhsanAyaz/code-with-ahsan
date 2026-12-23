@@ -8,6 +8,11 @@ export type CommunityEventStatus = "draft" | "published" | "completed" | "cancel
 export type RsvpStatus = "registered" | "confirmed" | "declined";
 export type WebinarEmailKind = "h24" | "h1" | "postEvent" | "recap" | "cancellation";
 
+export interface EventEmailPreview {
+  subject: string;
+  html: string;
+}
+
 /**
  * Structural timestamp representation compatible with Firestore Admin `Timestamp`,
  * Firestore Client `Timestamp`, `Date`, serialized `{ seconds }`, and ISO strings.

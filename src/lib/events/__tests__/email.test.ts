@@ -8,6 +8,8 @@ vi.mock("@/lib/email", () => ({
 
 import { sendEmail, sendEmailBatch } from "@/lib/email";
 import {
+  EVENT_EMAIL_PREVIEW_RECIPIENT,
+  renderEventCampaignEmailPreview,
   sendEventConfirmationEmail,
   sendEventReminder24hBatch,
   sendEventReminder1hBatch,
@@ -338,6 +340,70 @@ describe("event email templates", () => {
         const subject = call[0][0].subject;
         expect(subject).not.toMatch(/[\r\n]/);
       }
+    });
+  });
+
+  describe("renderEventCampaignEmailPreview", () => {
+    it("renders templated previews for h24, h1, postEvent, recap, and cancellation without leaking secrets", () => {
+      const event = makeEvent();
+
+      const h24 = renderEventCampaignEmailPreview(event, "h24");
+      expect(h24).not.toBeNull();
+      expect(h24!.subject).toContain("Tomorrow:");
+      expect(h24!.html).toContain(EVENT_EMAIL_PREVIEW_RECIPIENT.name);
+      expect(h24!.html).toContain("sample-rsvp-token");
+      expect(h24!.html).toContain("sample-join-token");
+      expect(h24!.html).not.toContain(SECRET_MEET_LINK);
+      expect(h24!.html).not.toContain("host@codewithahsan.dev");
+      expect(h24!.html).not.toContain("<b>Agents</b>");
+
+      const h1 = renderEventCampaignEmailPreview(event, "h1");
+      expect(h1).not.toBeNull();
+      expect(h1!.subject).toContain("Starting in 1 hour:");
+      expect(h1!.html).toContain(EVENT_EMAIL_PREVIEW_RECIPIENT.name);
+      expect(h1!.html).toContain("sample-join-token");
+      expect(h1!.html).not.toContain(SECRET_MEET_LINK);
+
+      const postEvent = renderEventCampaignEmailPreview(event, "postEvent");
+      expect(postEvent).not.toBeNull();
+      expect(postEvent!.subject).toContain("Share your feedback");
+      expect(postEvent!.html).toContain("https://app.audiencemeter.pro/s/424242");
+      expect(postEvent!.html).toContain(EVENT_EMAIL_PREVIEW_RECIPIENT.name);
+
+      const recap = renderEventCampaignEmailPreview(event, "recap");
+      expect(recap).not.toBeNull();
+      expect(recap!.subject).toContain("Recap & Recordings:");
+      expect(recap!.html).toContain("https://youtube.com/watch?v=abc123");
+      expect(recap!.html).toContain("YouTube &lt;Replay&gt;");
+      expect(recap!.html).toContain(EVENT_EMAIL_PREVIEW_RECIPIENT.name);
+
+      const cancellation = renderEventCampaignEmailPreview(event, "cancellation", {
+        reason: "Rescheduled",
+      });
+      expect(cancellation).not.toBeNull();
+      expect(cancellation!.subject).toContain("Cancelled:");
+      expect(cancellation!.html).toContain("Rescheduled");
+      expect(cancellation!.html).not.toContain(SECRET_MEET_LINK);
+    });
+
+    it("returns null for postEvent preview when no valid AudienceMeter URL or PIN is configured", () => {
+      const event = makeEvent({ audienceMeterPin: null, audienceMeterUrl: null });
+      expect(renderEventCampaignEmailPreview(event, "postEvent")).toBeNull();
+    });
+
+    it("matches the exact subject and HTML sent by batch senders for the same recipient", async () => {
+      vi.mocked(sendEmailBatch).mockResolvedValue([{ to: "alice@example.com", ok: true }]);
+      const event = makeEvent();
+      const reg = makeRegistration();
+
+      await sendEventReminder24hBatch(event, [reg]);
+      const sentPayload = vi.mocked(sendEmailBatch).mock.calls[0][0][0];
+      const preview = renderEventCampaignEmailPreview(event, "h24", { recipient: reg });
+
+      expect(preview).toEqual({
+        subject: sentPayload.subject,
+        html: sentPayload.html,
+      });
     });
   });
 });

@@ -354,13 +354,22 @@ vi.mock("@/lib/google-calendar", () => ({
   deleteWebinarCalendarEvent: mockDeleteWebinarCalendarEvent,
 }));
 
+vi.mock("@/lib/email", () => ({
+  sendEmail: vi.fn(),
+  sendEmailBatch: vi.fn(),
+}));
+
 vi.mock("@/lib/events/reminders", () => ({
   sendEventEmailCampaign: mockSendEventEmailCampaign,
 }));
 
-vi.mock("@/lib/events/email", () => ({
-  sendEventConfirmationEmail: mockSendEventConfirmationEmail,
-}));
+vi.mock("@/lib/events/email", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/events/email")>();
+  return {
+    ...actual,
+    sendEventConfirmationEmail: mockSendEventConfirmationEmail,
+  };
+});
 
 import { actAs, logAdminActionMock } from "@/lib/adminAccess/testing";
 import { registrationDocId } from "@/types/communityEvents";
@@ -1648,7 +1657,8 @@ describe("POST /api/admin/events/[eventId]/registrations", () => {
       expect.objectContaining({ email: "interrupted@example.com" })
     );
     expect(
-      (state.registrations.get(interruptedId)?.emailsSent as Record<string, unknown>)?.confirmationAt
+      (state.registrations.get(interruptedId)?.emailsSent as Record<string, unknown>)
+        ?.confirmationAt
     ).toBeTruthy();
   });
 
@@ -1704,12 +1714,55 @@ describe("POST /api/admin/events/[eventId]/emails", () => {
       eventParams("ev-mail")
     );
     expect(dryRes.status).toBe(200);
-    expect(await dryRes.json()).toEqual({ eligible: 4, sent: 0, skipped: 1, failed: 0 });
+    const dryJson = (await dryRes.json()) as {
+      eligible: number;
+      sent: number;
+      skipped: number;
+      failed: number;
+      preview: { subject: string; html: string } | null;
+    };
+    expect(dryJson.eligible).toBe(4);
+    expect(dryJson.sent).toBe(0);
+    expect(dryJson.skipped).toBe(1);
+    expect(dryJson.failed).toBe(0);
+    expect(dryJson.preview).not.toBeNull();
+    expect(dryJson.preview?.subject).toBe("Tomorrow: Webinar ev-mail");
+    expect(dryJson.preview?.html).toContain("[Attendee Name]");
+    expect(dryJson.preview?.html).toContain("sample-join-token");
+    expect(dryJson.preview?.html).toContain("sample-rsvp-token");
+    expect(dryJson.preview?.html).not.toContain("https://meet.google.com/abc-defg-hij");
     expect(mockSendEventEmailCampaign).toHaveBeenCalledWith("ev-mail", "h24", {
       forceResend: false,
       dryRun: true,
     });
     expect(logAdminActionMock).not.toHaveBeenCalled();
+
+    seedEvent("ev-mail-no-am", {
+      status: "published",
+      audienceMeterPin: null,
+      audienceMeterUrl: null,
+    });
+    mockSendEventEmailCampaign.mockResolvedValueOnce({
+      eligible: 0,
+      sent: 0,
+      skipped: 0,
+      failed: 0,
+    });
+    const noAmDryRes = await emailsPOST(
+      makeRequest("http://localhost/api/admin/events/ev-mail-no-am/emails", "POST", {
+        kind: "postEvent",
+        dryRun: true,
+      }),
+      eventParams("ev-mail-no-am")
+    );
+    expect(noAmDryRes.status).toBe(200);
+    expect(await noAmDryRes.json()).toEqual({
+      eligible: 0,
+      sent: 0,
+      skipped: 0,
+      failed: 0,
+      preview: null,
+    });
 
     const liveRes = await emailsPOST(
       makeRequest("http://localhost/api/admin/events/ev-mail/emails", "POST", {
@@ -1719,6 +1772,8 @@ describe("POST /api/admin/events/[eventId]/emails", () => {
       eventParams("ev-mail")
     );
     expect(liveRes.status).toBe(200);
+    const liveJson = await liveRes.json();
+    expect(liveJson).not.toHaveProperty("preview");
     expect(mockSendEventEmailCampaign).toHaveBeenCalledWith("ev-mail", "recap", {
       forceResend: true,
       dryRun: false,
