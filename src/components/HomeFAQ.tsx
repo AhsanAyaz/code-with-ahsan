@@ -44,8 +44,13 @@ function buildFaqs(memberCount: number) {
   ];
 }
 
+export function getNextOpenAccordionIndex(current: number | null, clicked: number): number | null {
+  return current === clicked ? null : clicked;
+}
+
 export default function HomeFAQ() {
   const [memberCount, setMemberCount] = useState<number>(socialReach.discord.count);
+  const [openIndex, setOpenIndex] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -72,41 +77,72 @@ export default function HomeFAQ() {
 
   const faqs = buildFaqs(memberCount);
 
+  const toggleAccordion = (index: number) => {
+    setOpenIndex((prev) => getNextOpenAccordionIndex(prev, index));
+  };
+
   return (
-    <section
-      id="faq"
-      className="py-16 page-padding bg-base-200 border-t border-base-300"
-    >
+    <section id="faq" className="py-16 page-padding bg-base-200 border-t border-base-300">
       <div className="max-w-3xl mx-auto">
         <div className="text-center mb-10">
-          <h2 className="text-3xl md:text-4xl font-bold text-base-content mb-2">
-            Got Questions?
-          </h2>
+          <h2 className="text-3xl md:text-4xl font-bold text-base-content mb-2">Got Questions?</h2>
           <p className="text-base-content/60 text-sm">
             Everything you need to know about the CodeWithAhsan community.
           </p>
         </div>
         <div className="join join-vertical w-full">
-          {faqs.map((faq, index) => (
-            <div
-              key={index}
-              className="collapse collapse-arrow join-item border border-base-300"
-            >
-              <input type="radio" name="home-faq" />
-              <div className="collapse-title font-semibold text-base-content">
-                {faq.question}
+          {faqs.map((faq, index) => {
+            const isOpen = openIndex === index;
+            const buttonId = `faq-question-${index}`;
+            const panelId = `faq-answer-${index}`;
+
+            return (
+              <div
+                key={index}
+                className="join-item border border-base-300 bg-base-100 overflow-hidden"
+              >
+                <h3>
+                  <button
+                    type="button"
+                    id={buttonId}
+                    aria-expanded={isOpen}
+                    aria-controls={panelId}
+                    onClick={() => toggleAccordion(index)}
+                    className="w-full cursor-pointer flex items-center justify-between gap-4 p-4 md:p-5 text-left font-semibold text-base-content transition-colors hover:bg-base-200/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+                  >
+                    <span>{faq.question}</span>
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      className={`w-5 h-5 shrink-0 transition-transform duration-200 text-base-content/70 ${
+                        isOpen ? "rotate-180" : ""
+                      }`}
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </button>
+                </h3>
+                <div
+                  id={panelId}
+                  role="region"
+                  aria-labelledby={buttonId}
+                  hidden={!isOpen}
+                  className={`px-4 pb-4 md:px-5 md:pb-5 text-base-content/70 ${
+                    isOpen ? "block" : "hidden"
+                  }`}
+                >
+                  <p>{faq.answer}</p>
+                </div>
               </div>
-              <div className="collapse-content text-base-content/70">
-                <p>{faq.answer}</p>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         <div className="text-center mt-8">
-          <Link
-            href="https://discord.gg/KSPpuxD8SG"
-            className="btn btn-primary"
-          >
+          <Link href="https://discord.gg/KSPpuxD8SG" className="btn btn-primary">
             Explore the Community
           </Link>
         </div>
