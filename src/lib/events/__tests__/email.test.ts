@@ -370,11 +370,29 @@ describe("event email templates", () => {
       expect(postEvent!.html).toContain("https://app.audiencemeter.pro/s/424242");
       expect(postEvent!.html).toContain(EVENT_EMAIL_PREVIEW_RECIPIENT.name);
 
-      const recap = renderEventCampaignEmailPreview(event, "recap");
+      const recap = renderEventCampaignEmailPreview(
+        makeEvent({
+          recordingUrls: [
+            {
+              label: "YouTube <Replay>",
+              url: "https://youtube.com/watch?v=abc123",
+              isPublic: true,
+            },
+            {
+              label: "Attendee-Only Recording",
+              url: "https://drive.google.com/file/d/private123/view",
+              isPublic: false,
+            },
+          ],
+        }),
+        "recap"
+      );
       expect(recap).not.toBeNull();
       expect(recap!.subject).toContain("Recap & Recordings:");
       expect(recap!.html).toContain("https://youtube.com/watch?v=abc123");
       expect(recap!.html).toContain("YouTube &lt;Replay&gt;");
+      expect(recap!.html).toContain("https://drive.google.com/file/d/private123/view");
+      expect(recap!.html).toContain("Attendee-Only Recording");
       expect(recap!.html).toContain(EVENT_EMAIL_PREVIEW_RECIPIENT.name);
 
       const cancellation = renderEventCampaignEmailPreview(event, "cancellation", {

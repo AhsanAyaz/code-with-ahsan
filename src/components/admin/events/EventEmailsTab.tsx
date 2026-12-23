@@ -98,7 +98,7 @@ const MANUAL_CAMPAIGNS: Array<{
     defaultAudience: "nonDeclined",
     audienceOptions: RECAP_AUDIENCE_OPTIONS,
     description:
-      "Send the post-event recap, recording links, and public recap page link to all registrants or attendees only.",
+      "Send the post-event recap and recording links (including email-only recordings) to all registrants or attendees only.",
     sentKey: "recapAt",
   },
 ];
@@ -141,6 +141,9 @@ export default function EventEmailsTab({
   const hasFeedbackUrl = Boolean(
     resolveAudienceMeterUrl(event.audienceMeterPin, event.audienceMeterUrl)
   );
+  const emailOnlyRecordingCount = (event.recordingUrls ?? []).filter(
+    (rec) => rec.isPublic === false
+  ).length;
   const isCancelled = event.status === "cancelled";
 
   const handleToggleReminder = async (key: keyof EventRemindersEnabled, nextVal: boolean) => {
@@ -383,6 +386,13 @@ export default function EventEmailsTab({
                         <span className="badge badge-ghost badge-xs">{campaign.audienceLabel}</span>
                       </div>
                       <p className="text-xs text-base-content/60">{campaign.description}</p>
+                      {campaign.kind === "recap" && emailOnlyRecordingCount > 0 && (
+                        <p className="text-xs text-info">
+                          Includes {emailOnlyRecordingCount} email-only recording link
+                          {emailOnlyRecordingCount === 1 ? "" : "s"} hidden from the public event
+                          page.
+                        </p>
+                      )}
                       <div className="flex items-center gap-1.5 text-xs text-base-content/50 pt-1">
                         <Clock className="w-3.5 h-3.5" />
                         <span>Last sent: {formatLocalTimestamp(lastSentAt)}</span>

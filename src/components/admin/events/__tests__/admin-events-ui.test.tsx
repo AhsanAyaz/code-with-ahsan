@@ -174,7 +174,16 @@ describe("admin events UI helpers & components", () => {
     authState.role = "admin";
     const adminHtml = renderToStaticMarkup(
       <EventEmailsTab
-        event={makeSampleEvent()}
+        event={makeSampleEvent({
+          recordingUrls: [
+            { label: "Public Clip", url: "https://youtube.com/watch?v=pub", isPublic: true },
+            {
+              label: "Private Replay",
+              url: "https://drive.google.com/file/d/priv/view",
+              isPublic: false,
+            },
+          ],
+        })}
         onEventUpdated={vi.fn()}
         onRefreshEvent={vi.fn(async () => {})}
       />
@@ -182,9 +191,32 @@ describe("admin events UI helpers & components", () => {
     expect(adminHtml).not.toContain("admin-action-lock");
     expect(adminHtml).toContain("Recap &amp; Recording");
     expect(adminHtml).toContain("Registrants or attendees");
+    expect(adminHtml).toContain(
+      "Includes 1 email-only recording link hidden from the public event page."
+    );
     expect(adminHtml).toContain("Preview &amp; Send");
     expect(adminHtml).toContain("30-minute reminder workflow");
     expect(adminHtml).not.toContain("hourly reminder workflow");
+
+    const editorRecordingVisibilityHtml = renderToStaticMarkup(
+      <EventEditorForm
+        mode="edit"
+        event={makeSampleEvent({
+          recordingUrls: [
+            { label: "Public Clip", url: "https://youtube.com/watch?v=pub", isPublic: true },
+            {
+              label: "Private Replay",
+              url: "https://drive.google.com/file/d/priv/view",
+              isPublic: false,
+            },
+          ],
+        })}
+      />
+    );
+    expect(editorRecordingVisibilityHtml).toContain("Show recording 1 on public event page");
+    expect(editorRecordingVisibilityHtml).toContain("Show recording 2 on public event page");
+    expect(editorRecordingVisibilityHtml).toContain(">Public<");
+    expect(editorRecordingVisibilityHtml).toContain(">Email only<");
   });
 
   it("renders templated email preview in sandboxed iframe before manual send", () => {

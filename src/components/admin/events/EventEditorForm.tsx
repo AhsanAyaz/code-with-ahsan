@@ -334,7 +334,7 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
         toast.error(`Recording #${i + 1} needs both a label and URL (or remove the empty row).`);
         return null;
       }
-      sanitizedRecordings.push({ label, url });
+      sanitizedRecordings.push({ label, url, isPublic: item.isPublic !== false });
     }
 
     const payload: Record<string, unknown> = {
@@ -429,9 +429,7 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
         !haveSameEmailSet(nextDesired, data.event.calendarInvitedEmails ?? []);
 
       if (data.remindersReset) {
-        toast.success(
-          "Event updated! 24h & 1h reminder checkpoints reset for the new schedule."
-        );
+        toast.success("Event updated! 24h & 1h reminder checkpoints reset for the new schedule.");
       } else if (pendingSpeakerSync) {
         toast.success(
           "Event saved! Click 'Sync changes to Calendar & Send Speaker Invites' to send invites to updated speakers."
@@ -1358,13 +1356,16 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
               <div>
                 <span className="text-sm font-semibold">Recording Links</span>
                 <p className="text-xs text-base-content/50">
-                  Displayed on the public recap page and included in recap emails.
+                  Included in recap emails. Uncheck Public to keep a recording link email-only
+                  (hidden from the public event page).
                 </p>
               </div>
               <button
                 type="button"
                 className="btn btn-outline btn-xs gap-1"
-                onClick={() => setRecordingUrls((prev) => [...prev, { label: "", url: "" }])}
+                onClick={() =>
+                  setRecordingUrls((prev) => [...prev, { label: "", url: "", isPublic: true }])
+                }
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Recording Link
@@ -1386,7 +1387,7 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
                 />
                 <input
                   type="url"
-                  className="input input-bordered input-sm md:col-span-7"
+                  className="input input-bordered input-sm md:col-span-5"
                   placeholder="https://youtube.com/watch?v=..."
                   value={rec.url}
                   onChange={(e) =>
@@ -1395,6 +1396,31 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
                     )
                   }
                 />
+                <label
+                  className="label cursor-pointer justify-start gap-2 py-1 px-2.5 rounded-md border border-base-300 bg-base-100 md:col-span-2"
+                  title={
+                    rec.isPublic === false
+                      ? "Email-only: hidden from the public event page, included in recap emails"
+                      : "Public: shown on the public event page and included in recap emails"
+                  }
+                >
+                  <input
+                    type="checkbox"
+                    className="checkbox checkbox-xs checkbox-primary"
+                    aria-label={`Show recording ${idx + 1} on public event page`}
+                    checked={rec.isPublic !== false}
+                    onChange={(e) =>
+                      setRecordingUrls((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, isPublic: e.target.checked } : item
+                        )
+                      )
+                    }
+                  />
+                  <span className="label-text text-xs font-medium whitespace-nowrap">
+                    {rec.isPublic === false ? "Email only" : "Public"}
+                  </span>
+                </label>
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm text-error md:col-span-1"

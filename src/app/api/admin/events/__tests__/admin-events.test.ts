@@ -1796,4 +1796,52 @@ describe("POST /api/admin/events/[eventId]/emails", () => {
     );
     expect(cancelledRes.status).toBe(400);
   });
+
+  it("persists and returns isPublic flag on recordingUrls via PATCH and GET", async () => {
+    seedEvent("ev-rec-vis", { status: "completed" });
+    actAs("admin");
+
+    const patchRes = await patchEventPATCH(
+      makeRequest("http://localhost/api/admin/events/ev-rec-vis", "PATCH", {
+        recordingUrls: [
+          { label: "Public Clip", url: "https://youtube.com/watch?v=pub", isPublic: true },
+          {
+            label: "Attendee-Only Full Recording",
+            url: "https://drive.google.com/file/d/priv/view",
+            isPublic: false,
+          },
+        ],
+      }),
+      eventParams("ev-rec-vis")
+    );
+    expect(patchRes.status).toBe(200);
+    const patchJson = (await patchRes.json()) as {
+      event: { recordingUrls: Array<{ label: string; url: string; isPublic?: boolean }> };
+    };
+    expect(patchJson.event.recordingUrls).toEqual([
+      { label: "Public Clip", url: "https://youtube.com/watch?v=pub", isPublic: true },
+      {
+        label: "Attendee-Only Full Recording",
+        url: "https://drive.google.com/file/d/priv/view",
+        isPublic: false,
+      },
+    ]);
+
+    const getRes = await getEventGET(
+      makeRequest("http://localhost/api/admin/events/ev-rec-vis", "GET"),
+      eventParams("ev-rec-vis")
+    );
+    expect(getRes.status).toBe(200);
+    const getJson = (await getRes.json()) as {
+      event: { recordingUrls: Array<{ label: string; url: string; isPublic?: boolean }> };
+    };
+    expect(getJson.event.recordingUrls).toEqual([
+      { label: "Public Clip", url: "https://youtube.com/watch?v=pub", isPublic: true },
+      {
+        label: "Attendee-Only Full Recording",
+        url: "https://drive.google.com/file/d/priv/view",
+        isPublic: false,
+      },
+    ]);
+  });
 });
