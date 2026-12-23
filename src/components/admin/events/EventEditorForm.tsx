@@ -93,6 +93,10 @@ function parseStartDateTime(startDate: string, startTime: string, timezone: stri
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+export function createDefaultEventRecording(): EventRecording {
+  return { label: "", url: "", isPublic: false };
+}
+
 export default function EventEditorForm({ mode, event, onEventUpdated }: EventEditorFormProps) {
   const router = useRouter();
   const toast = useToast();
@@ -1356,16 +1360,14 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
               <div>
                 <span className="text-sm font-semibold">Recording Links</span>
                 <p className="text-xs text-base-content/50">
-                  Included in recap emails. Uncheck Public to keep a recording link email-only
-                  (hidden from the public event page).
+                  Included in recap emails. New links default to Email only (hidden from the public
+                  event page); check Public to display a recording on the public event page.
                 </p>
               </div>
               <button
                 type="button"
                 className="btn btn-outline btn-xs gap-1"
-                onClick={() =>
-                  setRecordingUrls((prev) => [...prev, { label: "", url: "", isPublic: true }])
-                }
+                onClick={() => setRecordingUrls((prev) => [...prev, createDefaultEventRecording()])}
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Recording Link

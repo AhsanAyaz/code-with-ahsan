@@ -43,9 +43,9 @@ vi.mock("@/hooks/useStreamerMode", () => ({
 import AdminEventsPage from "@/app/admin/events/page";
 import AddAttendeesModal from "../AddAttendeesModal";
 import AdminEventsListClient from "../AdminEventsListClient";
-import EventEditorForm from "../EventEditorForm";
+import EventEditorForm, { createDefaultEventRecording } from "../EventEditorForm";
 import EventEmailPreviewModal, { toNonNavigatingPreviewHtml } from "../EventEmailPreviewModal";
-import EventEmailsTab from "../EventEmailsTab";
+import EventEmailsTab, { DEFAULT_RECAP_AUDIENCE, RECAP_AUDIENCE_OPTIONS } from "../EventEmailsTab";
 import EventRegistrationsTab from "../EventRegistrationsTab";
 import {
   extractAdminApiError,
@@ -190,7 +190,10 @@ describe("admin events UI helpers & components", () => {
     );
     expect(adminHtml).not.toContain("admin-action-lock");
     expect(adminHtml).toContain("Recap &amp; Recording");
-    expect(adminHtml).toContain("Registrants or attendees");
+    expect(adminHtml).toContain("Attendees or all registrants");
+    expect(DEFAULT_RECAP_AUDIENCE).toBe("attended");
+    expect(RECAP_AUDIENCE_OPTIONS[0].value).toBe("attended");
+    expect(createDefaultEventRecording()).toEqual({ label: "", url: "", isPublic: false });
     expect(adminHtml).toContain(
       "Includes 1 email-only recording link hidden from the public event page."
     );
