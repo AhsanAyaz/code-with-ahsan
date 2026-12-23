@@ -7,7 +7,7 @@ export const LINKS = {
 const baseNavLinks = [
   { href: "/consulting", title: "1:1 Advisory" },
   { href: "/mentorship", title: "Mentorship" },
-  { href: "/projects", title: "Projects" },
+  { href: "/projects", title: "Project Collaboration" },
   { href: "/roadmaps", title: "Roadmaps" },
   { href: "/courses", title: "Courses" },
   { href: "/books", title: "Books" },
@@ -43,7 +43,6 @@ export const START_LEARNING_LINKS = [
   { href: "/roadmaps", title: "Roadmap" },
   { href: "/challenges", title: "Challenges" },
   { href: "/logic-buddy", title: "Logic Buddy" },
-  { href: "/projects", title: "Projects" },
   { href: "https://blog.codewithahsan.dev/", title: "Blog", external: true },
 ];
 
@@ -51,6 +50,7 @@ export const START_LEARNING_LINKS = [
 export const COMMUNITY_LINKS = [
   { href: "/consulting", title: "1:1 Advisory" },
   { href: "/mentorship", title: "Mentorship" },
+  { href: "/projects", title: "Project Collaboration" },
   ...(AMBASSADORS_ENABLED ? [{ href: "/ambassadors", title: "Ambassadors" }] : []),
   { href: "/events", title: "Events" },
   { href: LINKS.DISCORD, title: "Discord", external: true },

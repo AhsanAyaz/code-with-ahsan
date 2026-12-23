@@ -498,3 +498,268 @@ def test_implement_mode_redacts_pii_before_gemini_and_github(monkeypatch):
     assert seen_prompts
     assert "bob@secret.dev" not in seen_prompts[0]
     assert "user@secret.dev" not in seen_prompts[0]
+
+
+# ---------------------------------------------------------------------------
+# 9. Tree Prioritization (Never Truncate src/components or src/data)
+# ---------------------------------------------------------------------------
+
+
+def test_prioritize_repo_paths_preserves_components_and_data_over_deep_app_and_docs():
+    many_docs = [f"docs/doc-{i:04d}.md" for i in range(400)]
+    many_event_files = [f"src/app/events/summit/2026/components/Section{i:04d}.tsx" for i in range(1000)]
+    core_files = [
+        "src/components/LayoutWrapper.tsx",
+        "src/components/HomeFAQ.tsx",
+        "src/data/headerNavLinks.js",
+        "src/data/socialReach.ts",
+        "src/lib/firebaseAdmin.ts",
+        "firestore.indexes.json",
+    ]
+    all_paths = sorted(many_docs + many_event_files + core_files)
+
+    selected = issue_pipeline._prioritize_repo_paths(all_paths, limit=350)
+    assert len(selected) == 350
+    for core in core_files:
+        assert core in selected
+
+
+# ---------------------------------------------------------------------------
+# 10. Content Search (Local & GitHub Code Search Fallback) + 1-Hop Imports
+# ---------------------------------------------------------------------------
+
+
+def test_content_search_finds_real_faq_and_nav_files_locally(tmp_path):
+    src_dir = tmp_path / "src"
+    (src_dir / "components").mkdir(parents=True)
+    (src_dir / "data").mkdir(parents=True)
+    (src_dir / "app" / "api" / "stats").mkdir(parents=True)
+
+    (src_dir / "components" / "HomeFAQ.tsx").write_text(
+        'export default function HomeFAQ() { return <p>With 4,300+ members in CodeWithAhsan</p>; }\n',
+        encoding="utf-8",
+    )
+    (src_dir / "components" / "LayoutWrapper.tsx").write_text(
+        'import { START_LEARNING_LINKS, COMMUNITY_LINKS } from "@/data/headerNavLinks";\n'
+        'export default function LayoutWrapper() { return <div>Start learning Community Engagements</div>; }\n',
+        encoding="utf-8",
+    )
+    (src_dir / "data" / "headerNavLinks.js").write_text(
+        'export const START_LEARNING_LINKS = [{ href: "/projects", title: "Projects" }];\n'
+        'export const COMMUNITY_LINKS = [{ href: "/events", title: "Events" }];\n',
+        encoding="utf-8",
+    )
+    (src_dir / "app" / "api" / "stats" / "route.ts").write_text(
+        'export async function GET() { return Response.json({ count: 5900 }); }\n',
+        encoding="utf-8",
+    )
+
+    repo_paths = [
+        "src/app/api/stats/route.ts",
+        "src/components/HomeFAQ.tsx",
+        "src/components/LayoutWrapper.tsx",
+        "src/data/headerNavLinks.js",
+    ]
+
+    # Issue #403 style query ("4,300+")
+    phrases_403, kw_403 = issue_pipeline._extract_search_queries(
+        {"title": 'correct community members count "5900+"', "body": "FAQ shows '4,300+' members"},
+        vision={"visual_summary": "The 'Got Questions?' FAQ shows '4,300+' members.", "ui_elements": ["4,300+"]},
+    )
+    matches_403 = issue_pipeline._search_codebase_matches(
+        client=None,  # type: ignore[arg-type]
+        repo="AhsanAyaz/code-with-ahsan",
+        repo_paths=repo_paths,
+        phrases=phrases_403,
+        keywords=kw_403,
+        local_src_dir=src_dir,
+    )
+    assert matches_403
+    assert matches_403[0]["path"] == "src/components/HomeFAQ.tsx"
+    assert any("4,300+" in line for line in matches_403[0]["matched_lines"])
+
+    # Issue #404 style query ("Start Learning", "Community Engagements", "Projects")
+    phrases_404, kw_404 = issue_pipeline._extract_search_queries(
+        {
+            "title": 'Move "Projects" from "Start Learning" to "Community Engagements"',
+            "body": 'Rename to "Project Collaboration".',
+        },
+    )
+    matches_404 = issue_pipeline._search_codebase_matches(
+        client=None,  # type: ignore[arg-type]
+        repo="AhsanAyaz/code-with-ahsan",
+        repo_paths=repo_paths,
+        phrases=phrases_404,
+        keywords=kw_404,
+        local_src_dir=src_dir,
+    )
+    matched_paths_404 = [m["path"] for m in matches_404]
+    assert "src/components/LayoutWrapper.tsx" in matched_paths_404
+    assert "src/data/headerNavLinks.js" in matched_paths_404
+
+    # 1-hop local import resolution from LayoutWrapper.tsx -> src/data/headerNavLinks.js
+    resolved_imports = issue_pipeline._resolve_local_imports(
+        "src/components/LayoutWrapper.tsx",
+        (src_dir / "components" / "LayoutWrapper.tsx").read_text(encoding="utf-8"),
+        set(repo_paths),
+    )
+    assert resolved_imports == ["src/data/headerNavLinks.js"]
+
+
+def test_content_search_github_api_fallback_in_cloud_run(tmp_path):
+    missing_src = tmp_path / "does-not-exist"
+    faq_b64 = base64.b64encode(
+        b'export default function HomeFAQ() { return <p>With 4,300+ members</p>; }\n'
+    ).decode("ascii")
+
+    class FakeClient:
+        def get(self, url: str, headers: dict | None = None):
+            if "/search/code?" in url:
+                return _FakeResponse(200, {"items": [{"path": "src/components/HomeFAQ.tsx"}]})
+            if "/contents/src/components/HomeFAQ.tsx?ref=main" in url:
+                return _FakeResponse(200, {"content": faq_b64})
+            return _FakeResponse(404, {})
+
+    matches = issue_pipeline._search_codebase_matches(
+        client=FakeClient(),  # type: ignore[arg-type]
+        repo="AhsanAyaz/code-with-ahsan",
+        repo_paths=["src/components/HomeFAQ.tsx", "src/app/api/stats/route.ts"],
+        phrases=["4,300+"],
+        keywords=["community", "members"],
+        local_src_dir=missing_src,
+    )
+    assert matches
+    assert matches[0]["path"] == "src/components/HomeFAQ.tsx"
+    assert any("4,300+" in line for line in matches[0]["matched_lines"])
+
+
+# ---------------------------------------------------------------------------
+# 11. Validation Guardrails: Reject Hallucinated Modify & Unwired Dead Modules
+# ---------------------------------------------------------------------------
+
+
+def test_validate_generated_changes_blocks_hallucinated_modify_and_dead_modules():
+    existing_paths = {
+        "src/components/LayoutWrapper.tsx",
+        "src/data/headerNavLinks.js",
+    }
+    original_files = {
+        "src/components/LayoutWrapper.tsx": "export default function LayoutWrapper() {}\n",
+        "src/data/headerNavLinks.js": "export const START_LEARNING_LINKS = [];\n",
+    }
+
+    # Exact PR #408 failure mode: fake "modify" on non-existent src/constants/navigation.ts + test
+    res_fake_modify = issue_pipeline.validate_generated_changes(
+        changes=[
+            {"path": "src/constants/navigation.ts", "action": "modify", "content": "export const NAV_ITEMS = [];", "summary": "bad"},
+            {"path": "src/__tests__/navigation.test.ts", "action": "create", "content": "import { NAV_ITEMS } from '../constants/navigation';", "summary": "test"},
+        ],
+        original_files=original_files,
+        existing_paths=existing_paths,
+    )
+    assert res_fake_modify["changes"] == []
+    assert any(r["path"] == "src/constants/navigation.ts" for r in res_fake_modify["rejected"])
+
+    # Unwired dead module created with action="create" + test-only importer
+    res_dead_create = issue_pipeline.validate_generated_changes(
+        changes=[
+            {"path": "src/constants/navigation.ts", "action": "create", "content": "export const NAV_ITEMS = [];", "summary": "dead"},
+            {"path": "src/__tests__/navigation.test.ts", "action": "create", "content": "import { NAV_ITEMS } from '../constants/navigation';", "summary": "test"},
+        ],
+        original_files=original_files,
+        existing_paths=existing_paths,
+    )
+    assert res_dead_create["changes"] == []
+    assert any("unwired dead code" in r["reason"] for r in res_dead_create["rejected"])
+
+    # Valid newly created helper when imported by a modified existing file
+    res_wired = issue_pipeline.validate_generated_changes(
+        changes=[
+            {"path": "src/utils/navHelper.ts", "action": "create", "content": "export const formatNav = () => [];", "summary": "helper"},
+            {"path": "src/components/LayoutWrapper.tsx", "action": "modify", "content": "import { formatNav } from '@/utils/navHelper';\nexport default function LayoutWrapper() { return formatNav(); }", "summary": "wire"},
+        ],
+        original_files=original_files,
+        existing_paths=existing_paths,
+    )
+    assert {c["path"] for c in res_wired["changes"]} == {"src/utils/navHelper.ts", "src/components/LayoutWrapper.tsx"}
+    assert res_wired["rejected"] == []
+
+    # Valid Next.js App Router entry page.tsx requires no external importer
+    res_next_page = issue_pipeline.validate_generated_changes(
+        changes=[
+            {"path": "src/app/new-feature/page.tsx", "action": "create", "content": "export default function Page() { return <div />; }", "summary": "new page"},
+        ],
+        original_files=original_files,
+        existing_paths=existing_paths,
+    )
+    assert [c["path"] for c in res_next_page["changes"]] == ["src/app/new-feature/page.tsx"]
+    assert res_next_page["rejected"] == []
+
+
+def test_generate_multi_file_changes_follows_imports_and_self_corrects_on_dead_code(monkeypatch):
+    layout_b64 = base64.b64encode(
+        b'import { START_LEARNING_LINKS, COMMUNITY_LINKS } from "@/data/headerNavLinks";\n'
+        b'export default function LayoutWrapper() { return null; }\n'
+    ).decode("ascii")
+    nav_b64 = base64.b64encode(
+        b'export const START_LEARNING_LINKS = [{ href: "/projects", title: "Projects" }];\n'
+        b'export const COMMUNITY_LINKS = [];\n'
+    ).decode("ascii")
+
+    class FakeClient:
+        def get(self, url: str, headers: dict | None = None):
+            if "/contents/src/components/LayoutWrapper.tsx?ref=main" in url:
+                return _FakeResponse(200, {"content": layout_b64})
+            if "/contents/src/data/headerNavLinks.js?ref=main" in url:
+                return _FakeResponse(200, {"content": nav_b64})
+            return _FakeResponse(404, {})
+
+    calls: list[str] = []
+    responses = iter([
+        # Pass 1: hallucinated dead file (PR #408 style)
+        {
+            "pr_title": "feat: nav",
+            "pr_summary": "bad draft",
+            "changes": [
+                {"path": "src/constants/navigation.ts", "action": "modify", "content": "export const NAV = [];", "summary": "fake"},
+                {"path": "src/__tests__/navigation.test.ts", "action": "create", "content": "test", "summary": "test"},
+            ],
+        },
+        # Pass 2 (auto-retry): edits the real auto-imported headerNavLinks.js
+        {
+            "pr_title": "feat: move Projects to Community Engagements",
+            "pr_summary": "Updates headerNavLinks.js.",
+            "changes": [
+                {
+                    "path": "src/data/headerNavLinks.js",
+                    "action": "modify",
+                    "content": 'export const START_LEARNING_LINKS = [];\nexport const COMMUNITY_LINKS = [{ href: "/projects", title: "Project Collaboration" }];\n',
+                    "summary": "Move Projects to Community Engagements",
+                },
+            ],
+        },
+    ])
+
+    def fake_gemini(**kwargs):
+        calls.append(str(kwargs.get("contents", "")))
+        return next(responses)
+
+    monkeypatch.setattr(loupe_triage_mcp, "_call_gemini_json", fake_gemini)
+
+    gen = issue_pipeline.generate_multi_file_changes(
+        FakeClient(),  # type: ignore[arg-type]
+        "AhsanAyaz/code-with-ahsan",
+        {"issue_number": 404, "title": "Move Projects", "body": "Move Projects to Community Engagements"},
+        {
+            "issue_type": "feature",
+            "files_to_read": ["src/components/LayoutWrapper.tsx"],
+            "repo_paths": ["src/components/LayoutWrapper.tsx", "src/data/headerNavLinks.js"],
+            "implementation_plan": ["Move Projects link"],
+        },
+    )
+    assert len(calls) == 2
+    assert "CRITICAL CORRECTION REQUIRED" in calls[1]
+    assert "src/data/headerNavLinks.js" in gen["files_read"]
+    assert [c["path"] for c in gen["changes"]] == ["src/data/headerNavLinks.js"]
+    assert gen["rejected_changes"] == []
+

@@ -41,7 +41,7 @@ export const socialReach: Record<string, SocialPlatform> = {
   },
   discord: {
     label: "Discord",
-    count: 5200,
+    count: 5900,
     url: "https://codewithahsan.dev/discord",
     sub: "Members",
   },
