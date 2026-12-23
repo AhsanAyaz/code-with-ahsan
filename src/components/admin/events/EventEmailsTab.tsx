@@ -53,9 +53,11 @@ const REMINDER_TOGGLES: Array<{
   },
 ];
 
-const RECAP_AUDIENCE_OPTIONS: EventEmailAudienceOption[] = [
-  { value: "nonDeclined", label: "All non-declined registrants" },
+export const DEFAULT_RECAP_AUDIENCE: EventEmailAudience = "attended";
+
+export const RECAP_AUDIENCE_OPTIONS: EventEmailAudienceOption[] = [
   { value: "attended", label: "Attended participants only" },
+  { value: "nonDeclined", label: "All non-declined registrants" },
 ];
 
 const MANUAL_CAMPAIGNS: Array<{
@@ -94,11 +96,11 @@ const MANUAL_CAMPAIGNS: Array<{
   {
     kind: "recap",
     buttonLabel: "Recap & Recording",
-    audienceLabel: "Registrants or attendees",
-    defaultAudience: "nonDeclined",
+    audienceLabel: "Attendees or all registrants",
+    defaultAudience: DEFAULT_RECAP_AUDIENCE,
     audienceOptions: RECAP_AUDIENCE_OPTIONS,
     description:
-      "Send the post-event recap and recording links (including email-only recordings) to all registrants or attendees only.",
+      "Send the post-event recap and recording links (including email-only recordings). Defaults to attended participants only.",
     sentKey: "recapAt",
   },
 ];
