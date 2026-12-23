@@ -12,8 +12,22 @@ import {
   resolveAudienceMeterUrl,
   timestampToDate,
   type CommunityEventDoc,
+  type EventEmailPreview,
   type EventRegistrationDoc,
+  type WebinarEmailKind,
 } from "@/types/communityEvents";
+
+export type EventEmailRecipient = Pick<
+  EventRegistrationDoc,
+  "name" | "email" | "rsvpToken" | "joinToken"
+>;
+
+export const EVENT_EMAIL_PREVIEW_RECIPIENT: EventEmailRecipient = {
+  name: "[Attendee Name]",
+  email: "attendee@example.com",
+  rsvpToken: "sample-rsvp-token",
+  joinToken: "sample-join-token",
+};
 
 function sanitizeSubjectTitle(title: string): string {
   return title.replace(/[\r\n]+/g, " ").trim();
@@ -30,7 +44,7 @@ function isSafeHttpUrl(raw: string): boolean {
 
 function buildEventUrls(
   event: CommunityEventDoc,
-  registration: EventRegistrationDoc,
+  registration: Pick<EventRegistrationDoc, "joinToken" | "rsvpToken">,
   siteUrl: string
 ) {
   const slug = encodeURIComponent(event.slug);
@@ -220,25 +234,17 @@ export async function sendEventConfirmationEmail(
   );
 }
 
-/**
- * Sends the 24-hour reminder batch with prominent 1-click RSVP confirmation/decline
- * links and each attendee's personal join link.
- */
-export async function sendEventReminder24hBatch(
+function buildEventReminder24hEmail(
   event: CommunityEventDoc,
-  registrations: EventRegistrationDoc[]
-): Promise<BatchEmailResult[]> {
-  if (registrations.length === 0) return [];
-
-  const siteUrl = getSiteUrl();
+  recipient: EventEmailRecipient,
+  siteUrl: string
+): EventEmailPreview {
   const { formattedDateTime } = resolveEventTiming(event);
   const speakersText = formatSpeakersText(event);
   const subject = `Tomorrow: ${sanitizeSubjectTitle(event.title)}`;
-
-  const payloads: BatchEmailPayload[] = registrations.map((registration) => {
-    const urls = buildEventUrls(event, registration, siteUrl);
-    const bodyHtml = `
-      <h2>See you tomorrow, ${htmlEscape(registration.name)}!</h2>
+  const urls = buildEventUrls(event, recipient, siteUrl);
+  const bodyHtml = `
+      <h2>See you tomorrow, ${htmlEscape(recipient.name)}!</h2>
       <p>This is a quick reminder that <strong>${htmlEscape(event.title)}</strong> starts in about 24 hours.</p>
       ${renderRsvpActions(urls.confirmUrl, urls.declineUrl)}
       ${renderEventDetailsBox(event, formattedDateTime, speakersText)}
@@ -246,96 +252,66 @@ export async function sendEventReminder24hBatch(
       <p><a href="${htmlEscape(urls.eventUrl)}" class="button-secondary">View Event Details</a></p>
     `;
 
-    return {
-      to: registration.email,
-      subject,
-      html: wrapEventEmailHtml(bodyHtml, subject, siteUrl),
-    };
-  });
-
-  return sendEmailBatch(payloads);
+  return {
+    subject,
+    html: wrapEventEmailHtml(bodyHtml, subject, siteUrl),
+  };
 }
 
-/**
- * Sends the 1-hour reminder batch with each attendee's personal join link.
- */
-export async function sendEventReminder1hBatch(
+function buildEventReminder1hEmail(
   event: CommunityEventDoc,
-  registrations: EventRegistrationDoc[]
-): Promise<BatchEmailResult[]> {
-  if (registrations.length === 0) return [];
-
-  const siteUrl = getSiteUrl();
+  recipient: EventEmailRecipient,
+  siteUrl: string
+): EventEmailPreview {
   const { formattedDateTime } = resolveEventTiming(event);
   const speakersText = formatSpeakersText(event);
   const subject = `Starting in 1 hour: ${sanitizeSubjectTitle(event.title)}`;
-
-  const payloads: BatchEmailPayload[] = registrations.map((registration) => {
-    const urls = buildEventUrls(event, registration, siteUrl);
-    const bodyHtml = `
-      <h2>Starting soon, ${htmlEscape(registration.name)}!</h2>
+  const urls = buildEventUrls(event, recipient, siteUrl);
+  const bodyHtml = `
+      <h2>Starting soon, ${htmlEscape(recipient.name)}!</h2>
       <p><strong>${htmlEscape(event.title)}</strong> begins in about 1 hour. Use your personal link below when it's time to hop in.</p>
       ${renderPersonalJoinNote(urls.joinUrl)}
       ${renderEventDetailsBox(event, formattedDateTime, speakersText)}
     `;
 
-    return {
-      to: registration.email,
-      subject,
-      html: wrapEventEmailHtml(bodyHtml, subject, siteUrl),
-    };
-  });
-
-  return sendEmailBatch(payloads);
+  return {
+    subject,
+    html: wrapEventEmailHtml(bodyHtml, subject, siteUrl),
+  };
 }
 
-/**
- * Sends the post-event feedback batch with the AudienceMeter URL.
- * Returns `[]` immediately if neither `audienceMeterUrl` nor `audienceMeterPin` is set.
- */
-export async function sendEventFeedbackBatch(
+function buildEventFeedbackEmail(
   event: CommunityEventDoc,
-  registrations: EventRegistrationDoc[]
-): Promise<BatchEmailResult[]> {
+  recipient: EventEmailRecipient,
+  siteUrl: string
+): EventEmailPreview | null {
   const feedbackUrl = resolveAudienceMeterUrl(event.audienceMeterPin, event.audienceMeterUrl);
-  if (!feedbackUrl || !isSafeHttpUrl(feedbackUrl) || registrations.length === 0) {
-    return [];
+  if (!feedbackUrl || !isSafeHttpUrl(feedbackUrl)) {
+    return null;
   }
 
-  const siteUrl = getSiteUrl();
   const safeFeedbackUrl = htmlEscape(feedbackUrl);
   const eventUrl = `${siteUrl}/events/${encodeURIComponent(event.slug)}`;
   const subject = `How was "${sanitizeSubjectTitle(event.title)}"? Share your feedback`;
-
-  const payloads: BatchEmailPayload[] = registrations.map((registration) => {
-    const bodyHtml = `
-      <h2>Thank you for joining, ${htmlEscape(registration.name)}!</h2>
+  const bodyHtml = `
+      <h2>Thank you for joining, ${htmlEscape(recipient.name)}!</h2>
       <p>We'd love to hear your thoughts on <strong>${htmlEscape(event.title)}</strong>. It takes less than a minute and helps us make future sessions even better.</p>
       <p><a href="${safeFeedbackUrl}" class="button">Share Your Feedback</a></p>
       <p class="muted">Feedback link: <a href="${safeFeedbackUrl}">${safeFeedbackUrl}</a></p>
       <p><a href="${htmlEscape(eventUrl)}" class="button-secondary">View Event Page</a></p>
     `;
 
-    return {
-      to: registration.email,
-      subject,
-      html: wrapEventEmailHtml(bodyHtml, subject, siteUrl),
-    };
-  });
-
-  return sendEmailBatch(payloads);
+  return {
+    subject,
+    html: wrapEventEmailHtml(bodyHtml, subject, siteUrl),
+  };
 }
 
-/**
- * Sends the post-event recap batch containing recording links and a link to `/events/<slug>`.
- */
-export async function sendEventRecapBatch(
+function buildEventRecapEmail(
   event: CommunityEventDoc,
-  registrations: EventRegistrationDoc[]
-): Promise<BatchEmailResult[]> {
-  if (registrations.length === 0) return [];
-
-  const siteUrl = getSiteUrl();
+  recipient: EventEmailRecipient,
+  siteUrl: string
+): EventEmailPreview {
   const eventUrl = `${siteUrl}/events/${encodeURIComponent(event.slug)}`;
   const safeEventUrl = htmlEscape(eventUrl);
   const subject = `Recap & Recordings: ${sanitizeSubjectTitle(event.title)}`;
@@ -357,19 +333,173 @@ export async function sendEventRecapBatch(
       `
       : "";
 
-  const payloads: BatchEmailPayload[] = registrations.map((registration) => {
-    const bodyHtml = `
+  const bodyHtml = `
       <h2>Recap: ${htmlEscape(event.title)}</h2>
-      <p>Hi ${htmlEscape(registration.name)}, thanks for being part of <strong>${htmlEscape(event.title)}</strong>!</p>
+      <p>Hi ${htmlEscape(recipient.name)}, thanks for being part of <strong>${htmlEscape(event.title)}</strong>!</p>
       ${recordingsHtml}
       <p>Check out the full event recap, notes, and resources on the event page:</p>
       <p><a href="${safeEventUrl}" class="button">View Event Recap</a></p>
     `;
 
+  return {
+    subject,
+    html: wrapEventEmailHtml(bodyHtml, subject, siteUrl),
+  };
+}
+
+function buildEventCancellationEmail(
+  event: CommunityEventDoc,
+  recipient: EventEmailRecipient,
+  siteUrl: string,
+  reason?: string
+): EventEmailPreview {
+  const { formattedDateTime } = resolveEventTiming(event);
+  const trimmedReason = reason?.trim();
+  const subject = `Cancelled: ${sanitizeSubjectTitle(event.title)}`;
+
+  const reasonHtml = trimmedReason
+    ? `
+      <div class="warning">
+        <p style="margin: 0 0 4px;"><strong>Reason for cancellation:</strong></p>
+        <p style="margin: 0;">${htmlEscape(trimmedReason)}</p>
+      </div>
+    `
+    : "";
+
+  const bodyHtml = `
+      <h2>Event Cancelled</h2>
+      <p>Hi ${htmlEscape(recipient.name)}, unfortunately <strong>${htmlEscape(event.title)}</strong> originally scheduled for ${htmlEscape(formattedDateTime)} has been cancelled.</p>
+      ${reasonHtml}
+      <p>We apologize for any inconvenience and hope to see you at an upcoming session.</p>
+      <p><a href="${htmlEscape(siteUrl)}/events" class="button-secondary">Browse Upcoming Events</a></p>
+    `;
+
+  return {
+    subject,
+    html: wrapEventEmailHtml(bodyHtml, subject, siteUrl),
+  };
+}
+
+/**
+ * Renders the templated subject and HTML for a webinar campaign email using a sample
+ * placeholder recipient (never exposing real attendee tokens or the raw Meet link).
+ * Returns `null` when required campaign configuration is missing (e.g., `postEvent`
+ * without a valid AudienceMeter URL/PIN).
+ */
+export function renderEventCampaignEmailPreview(
+  event: CommunityEventDoc,
+  kind: WebinarEmailKind,
+  options: {
+    recipient?: Partial<EventEmailRecipient>;
+    reason?: string;
+  } = {}
+): EventEmailPreview | null {
+  const siteUrl = getSiteUrl();
+  const recipient: EventEmailRecipient = {
+    ...EVENT_EMAIL_PREVIEW_RECIPIENT,
+    ...options.recipient,
+  };
+
+  switch (kind) {
+    case "h24":
+      return buildEventReminder24hEmail(event, recipient, siteUrl);
+    case "h1":
+      return buildEventReminder1hEmail(event, recipient, siteUrl);
+    case "postEvent":
+      return buildEventFeedbackEmail(event, recipient, siteUrl);
+    case "recap":
+      return buildEventRecapEmail(event, recipient, siteUrl);
+    case "cancellation":
+      return buildEventCancellationEmail(event, recipient, siteUrl, options.reason);
+  }
+}
+
+/**
+ * Sends the 24-hour reminder batch with prominent 1-click RSVP confirmation/decline
+ * links and each attendee's personal join link.
+ */
+export async function sendEventReminder24hBatch(
+  event: CommunityEventDoc,
+  registrations: EventRegistrationDoc[]
+): Promise<BatchEmailResult[]> {
+  if (registrations.length === 0) return [];
+
+  const siteUrl = getSiteUrl();
+  const payloads: BatchEmailPayload[] = registrations.map((registration) => {
+    const rendered = buildEventReminder24hEmail(event, registration, siteUrl);
     return {
       to: registration.email,
-      subject,
-      html: wrapEventEmailHtml(bodyHtml, subject, siteUrl),
+      subject: rendered.subject,
+      html: rendered.html,
+    };
+  });
+
+  return sendEmailBatch(payloads);
+}
+
+/**
+ * Sends the 1-hour reminder batch with each attendee's personal join link.
+ */
+export async function sendEventReminder1hBatch(
+  event: CommunityEventDoc,
+  registrations: EventRegistrationDoc[]
+): Promise<BatchEmailResult[]> {
+  if (registrations.length === 0) return [];
+
+  const siteUrl = getSiteUrl();
+  const payloads: BatchEmailPayload[] = registrations.map((registration) => {
+    const rendered = buildEventReminder1hEmail(event, registration, siteUrl);
+    return {
+      to: registration.email,
+      subject: rendered.subject,
+      html: rendered.html,
+    };
+  });
+
+  return sendEmailBatch(payloads);
+}
+
+/**
+ * Sends the post-event feedback batch with the AudienceMeter URL.
+ * Returns `[]` immediately if neither `audienceMeterUrl` nor `audienceMeterPin` is set.
+ */
+export async function sendEventFeedbackBatch(
+  event: CommunityEventDoc,
+  registrations: EventRegistrationDoc[]
+): Promise<BatchEmailResult[]> {
+  if (registrations.length === 0) return [];
+
+  const siteUrl = getSiteUrl();
+  const payloads: BatchEmailPayload[] = [];
+  for (const registration of registrations) {
+    const rendered = buildEventFeedbackEmail(event, registration, siteUrl);
+    if (!rendered) return [];
+    payloads.push({
+      to: registration.email,
+      subject: rendered.subject,
+      html: rendered.html,
+    });
+  }
+
+  return sendEmailBatch(payloads);
+}
+
+/**
+ * Sends the post-event recap batch containing recording links and a link to `/events/<slug>`.
+ */
+export async function sendEventRecapBatch(
+  event: CommunityEventDoc,
+  registrations: EventRegistrationDoc[]
+): Promise<BatchEmailResult[]> {
+  if (registrations.length === 0) return [];
+
+  const siteUrl = getSiteUrl();
+  const payloads: BatchEmailPayload[] = registrations.map((registration) => {
+    const rendered = buildEventRecapEmail(event, registration, siteUrl);
+    return {
+      to: registration.email,
+      subject: rendered.subject,
+      html: rendered.html,
     };
   });
 
@@ -387,32 +517,12 @@ export async function sendEventCancellationBatch(
   if (registrations.length === 0) return [];
 
   const siteUrl = getSiteUrl();
-  const { formattedDateTime } = resolveEventTiming(event);
-  const trimmedReason = reason?.trim();
-  const subject = `Cancelled: ${sanitizeSubjectTitle(event.title)}`;
-
-  const reasonHtml = trimmedReason
-    ? `
-      <div class="warning">
-        <p style="margin: 0 0 4px;"><strong>Reason for cancellation:</strong></p>
-        <p style="margin: 0;">${htmlEscape(trimmedReason)}</p>
-      </div>
-    `
-    : "";
-
   const payloads: BatchEmailPayload[] = registrations.map((registration) => {
-    const bodyHtml = `
-      <h2>Event Cancelled</h2>
-      <p>Hi ${htmlEscape(registration.name)}, unfortunately <strong>${htmlEscape(event.title)}</strong> originally scheduled for ${htmlEscape(formattedDateTime)} has been cancelled.</p>
-      ${reasonHtml}
-      <p>We apologize for any inconvenience and hope to see you at an upcoming session.</p>
-      <p><a href="${htmlEscape(siteUrl)}/events" class="button-secondary">Browse Upcoming Events</a></p>
-    `;
-
+    const rendered = buildEventCancellationEmail(event, registration, siteUrl, reason);
     return {
       to: registration.email,
-      subject,
-      html: wrapEventEmailHtml(bodyHtml, subject, siteUrl),
+      subject: rendered.subject,
+      html: rendered.html,
     };
   });
 

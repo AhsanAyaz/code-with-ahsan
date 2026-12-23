@@ -824,6 +824,76 @@ describe("webinar reminders & lifecycle runner", () => {
       );
     });
 
+    it("supports audience='attended' override for recap so only attended participants receive it, and subsequent nonDeclined sends skip already-emailed attendees", async () => {
+      seedEvent({ id: "evt_recap_audience" });
+      seedRegistration({
+        id: "reg_attended",
+        eventId: "evt_recap_audience",
+        email: "attended@example.com",
+        rsvpStatus: "confirmed",
+        attended: true,
+        emailsSent: {},
+      });
+      seedRegistration({
+        id: "reg_noshow",
+        eventId: "evt_recap_audience",
+        email: "noshow@example.com",
+        rsvpStatus: "confirmed",
+        attended: false,
+        emailsSent: {},
+      });
+      seedRegistration({
+        id: "reg_declined",
+        eventId: "evt_recap_audience",
+        email: "declined@example.com",
+        rsvpStatus: "declined",
+        attended: false,
+        emailsSent: {},
+      });
+
+      const attendedDry = await sendEventEmailCampaign("evt_recap_audience", "recap", {
+        audience: "attended",
+        dryRun: true,
+      });
+      expect(attendedDry).toEqual({
+        eligible: 1,
+        sent: 0,
+        skipped: 0,
+        failed: 0,
+      });
+
+      const attendedSent = await sendEventEmailCampaign("evt_recap_audience", "recap", {
+        audience: "attended",
+        now: NOW,
+      });
+      expect(attendedSent).toEqual({
+        eligible: 1,
+        sent: 1,
+        skipped: 0,
+        failed: 0,
+      });
+      expect(mockSendRecapBatch).toHaveBeenCalledTimes(1);
+      expect(mockSendRecapBatch.mock.calls[0][1].map((r: EventRegistrationDoc) => r.email)).toEqual(
+        ["attended@example.com"]
+      );
+
+      // Sending to all non-declined registrants afterwards skips the attendee who already received it
+      const restSent = await sendEventEmailCampaign("evt_recap_audience", "recap", {
+        audience: "nonDeclined",
+        now: NOW,
+      });
+      expect(restSent).toEqual({
+        eligible: 1,
+        sent: 1,
+        skipped: 1,
+        failed: 0,
+      });
+      expect(mockSendRecapBatch).toHaveBeenCalledTimes(2);
+      expect(mockSendRecapBatch.mock.calls[1][1].map((r: EventRegistrationDoc) => r.email)).toEqual(
+        ["noshow@example.com"]
+      );
+    });
+
     it("forwards cancellation reason to sendEventCancellationBatch and stamps cancellationAt", async () => {
       seedEvent({ id: "evt_cancel", status: "cancelled" });
       seedRegistration({

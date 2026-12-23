@@ -1,16 +1,19 @@
 "use client";
 
-import { useState } from "react";
-import { AlertTriangle, Bell, Clock, Mail, Send } from "lucide-react";
+import { useRef, useState } from "react";
+import { AlertTriangle, Bell, Clock, Eye, Mail } from "lucide-react";
 import AdminActionButton from "@/components/admin/AdminActionButton";
 import { adminFetch, useAdminAccess } from "@/lib/adminAccess/client";
 import { useToast } from "@/contexts/ToastContext";
 import {
   resolveAudienceMeterUrl,
   type CommunityEventDoc,
+  type EventEmailAudience,
+  type EventEmailPreview,
   type EventRemindersEnabled,
   type EventRemindersSent,
 } from "@/types/communityEvents";
+import EventEmailPreviewModal, { type EventEmailAudienceOption } from "./EventEmailPreviewModal";
 import { extractAdminApiError, formatLocalTimestamp } from "./eventAdminUtils";
 
 type ManualEmailKind = "h24" | "h1" | "postEvent" | "recap";
@@ -50,10 +53,17 @@ const REMINDER_TOGGLES: Array<{
   },
 ];
 
+const RECAP_AUDIENCE_OPTIONS: EventEmailAudienceOption[] = [
+  { value: "nonDeclined", label: "All non-declined registrants" },
+  { value: "attended", label: "Attended participants only" },
+];
+
 const MANUAL_CAMPAIGNS: Array<{
   kind: ManualEmailKind;
   buttonLabel: string;
   audienceLabel: string;
+  defaultAudience: EventEmailAudience;
+  audienceOptions?: EventEmailAudienceOption[];
   description: string;
   sentKey: keyof EventRemindersSent;
 }> = [
@@ -61,6 +71,7 @@ const MANUAL_CAMPAIGNS: Array<{
     kind: "h24",
     buttonLabel: "24h Reminder",
     audienceLabel: "Non-declined registrants",
+    defaultAudience: "nonDeclined",
     description: "Send the 24-hour reminder with RSVP links and event details.",
     sentKey: "h24At",
   },
@@ -68,6 +79,7 @@ const MANUAL_CAMPAIGNS: Array<{
     kind: "h1",
     buttonLabel: "1h Reminder",
     audienceLabel: "Non-declined registrants",
+    defaultAudience: "nonDeclined",
     description: "Send the 1-hour reminder with tracked Google Meet join link.",
     sentKey: "h1At",
   },
@@ -75,14 +87,18 @@ const MANUAL_CAMPAIGNS: Array<{
     kind: "postEvent",
     buttonLabel: "Feedback to Attendees",
     audienceLabel: "Attended participants only",
+    defaultAudience: "attended",
     description: "Send the AudienceMeter feedback email to attendees who joined.",
     sentKey: "postEventAt",
   },
   {
     kind: "recap",
-    buttonLabel: "Recap & Recording to All Registrants",
-    audienceLabel: "All non-declined registrants",
-    description: "Send the post-event recap, recording links, and public recap page link.",
+    buttonLabel: "Recap & Recording",
+    audienceLabel: "Registrants or attendees",
+    defaultAudience: "nonDeclined",
+    audienceOptions: RECAP_AUDIENCE_OPTIONS,
+    description:
+      "Send the post-event recap and recording links (including email-only recordings) to all registrants or attendees only.",
     sentKey: "recapAt",
   },
 ];
@@ -90,13 +106,24 @@ const MANUAL_CAMPAIGNS: Array<{
 interface DryRunState {
   kind: ManualEmailKind;
   label: string;
+  audience: EventEmailAudience;
   audienceLabel: string;
+  audienceOptions?: EventEmailAudienceOption[];
   forceResend: boolean;
   loading: boolean;
   sending: boolean;
   eligible: number;
   skipped: number;
+  preview: EventEmailPreview | null;
   error: string | null;
+}
+
+function resolveAudienceLabel(
+  audience: EventEmailAudience,
+  fallbackLabel: string,
+  options?: EventEmailAudienceOption[]
+): string {
+  return options?.find((opt) => opt.value === audience)?.label ?? fallbackLabel;
 }
 
 export default function EventEmailsTab({
@@ -109,10 +136,14 @@ export default function EventEmailsTab({
 
   const [savingToggle, setSavingToggle] = useState<keyof EventRemindersEnabled | null>(null);
   const [modalState, setModalState] = useState<DryRunState | null>(null);
+  const previewRequestSeqRef = useRef(0);
 
   const hasFeedbackUrl = Boolean(
     resolveAudienceMeterUrl(event.audienceMeterPin, event.audienceMeterUrl)
   );
+  const emailOnlyRecordingCount = (event.recordingUrls ?? []).filter(
+    (rec) => rec.isPublic === false
+  ).length;
   const isCancelled = event.status === "cancelled";
 
   const handleToggleReminder = async (key: keyof EventRemindersEnabled, nextVal: boolean) => {
@@ -147,30 +178,43 @@ export default function EventEmailsTab({
   const runDryRunPreview = async (
     kind: ManualEmailKind,
     label: string,
-    audienceLabel: string,
-    forceResend: boolean
+    audience: EventEmailAudience,
+    fallbackAudienceLabel: string,
+    forceResend: boolean,
+    audienceOptions?: EventEmailAudienceOption[]
   ) => {
-    setModalState({
+    const requestSeq = ++previewRequestSeqRef.current;
+    const resolvedAudienceLabel = resolveAudienceLabel(
+      audience,
+      fallbackAudienceLabel,
+      audienceOptions
+    );
+    setModalState((curr) => ({
       kind,
       label,
-      audienceLabel,
+      audience,
+      audienceLabel: resolvedAudienceLabel,
+      audienceOptions,
       forceResend,
       loading: true,
       sending: false,
-      eligible: 0,
-      skipped: 0,
+      eligible: curr && curr.kind === kind ? curr.eligible : 0,
+      skipped: curr && curr.kind === kind ? curr.skipped : 0,
+      preview: curr && curr.kind === kind ? curr.preview : null,
       error: null,
-    });
+    }));
 
     try {
       const res = await adminFetch(`/api/admin/events/${event.id}/emails`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, forceResend, dryRun: true }),
+        body: JSON.stringify({ kind, audience, forceResend, dryRun: true }),
       });
 
+      if (previewRequestSeqRef.current !== requestSeq) return;
+
       if (!res.ok) {
-        const message = await extractAdminApiError(res, "Failed to preview recipient count");
+        const message = await extractAdminApiError(res, "Failed to preview email campaign");
         setModalState((curr) =>
           curr && curr.kind === kind ? { ...curr, loading: false, error: message } : curr
         );
@@ -182,7 +226,10 @@ export default function EventEmailsTab({
         sent: number;
         skipped: number;
         failed: number;
+        preview?: EventEmailPreview | null;
       };
+      if (previewRequestSeqRef.current !== requestSeq) return;
+
       setModalState((curr) =>
         curr && curr.kind === kind
           ? {
@@ -190,13 +237,15 @@ export default function EventEmailsTab({
               loading: false,
               eligible: data.eligible ?? 0,
               skipped: data.skipped ?? 0,
+              preview: data.preview ?? null,
             }
           : curr
       );
     } catch {
+      if (previewRequestSeqRef.current !== requestSeq) return;
       setModalState((curr) =>
         curr && curr.kind === kind
-          ? { ...curr, loading: false, error: "Network error checking recipient count." }
+          ? { ...curr, loading: false, error: "Network error loading email preview." }
           : curr
       );
     }
@@ -204,14 +253,14 @@ export default function EventEmailsTab({
 
   const handleConfirmSend = async () => {
     if (!modalState || !can("events.emails.send")) return;
-    const { kind, forceResend, label } = modalState;
+    const { kind, audience, forceResend, label } = modalState;
 
     setModalState((curr) => (curr ? { ...curr, sending: true, error: null } : curr));
     try {
       const res = await adminFetch(`/api/admin/events/${event.id}/emails`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, forceResend, dryRun: false }),
+        body: JSON.stringify({ kind, audience, forceResend, dryRun: false }),
       });
 
       if (!res.ok) {
@@ -320,8 +369,7 @@ export default function EventEmailsTab({
             <h3 className="card-title text-base">Manual Email Campaigns</h3>
           </div>
           <p className="text-xs text-base-content/60">
-            Runs a dry-run check first so you can review the exact eligible recipient count before
-            sending.
+            Preview the templated email and exact eligible recipient count before sending.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -338,6 +386,13 @@ export default function EventEmailsTab({
                         <span className="badge badge-ghost badge-xs">{campaign.audienceLabel}</span>
                       </div>
                       <p className="text-xs text-base-content/60">{campaign.description}</p>
+                      {campaign.kind === "recap" && emailOnlyRecordingCount > 0 && (
+                        <p className="text-xs text-info">
+                          Includes {emailOnlyRecordingCount} email-only recording link
+                          {emailOnlyRecordingCount === 1 ? "" : "s"} hidden from the public event
+                          page.
+                        </p>
+                      )}
                       <div className="flex items-center gap-1.5 text-xs text-base-content/50 pt-1">
                         <Clock className="w-3.5 h-3.5" />
                         <span>Last sent: {formatLocalTimestamp(lastSentAt)}</span>
@@ -348,19 +403,22 @@ export default function EventEmailsTab({
                       <AdminActionButton
                         action="events.emails.send"
                         className="btn btn-primary btn-sm gap-1.5"
+                        aria-label={`Preview and send ${campaign.buttonLabel}`}
                         disabled={isCancelled || missingFeedbackConfig}
                         onClick={() => {
                           if (!can("events.emails.send")) return;
                           void runDryRunPreview(
                             campaign.kind,
                             campaign.buttonLabel,
+                            campaign.defaultAudience,
                             campaign.audienceLabel,
-                            false
+                            false,
+                            campaign.audienceOptions
                           );
                         }}
                       >
-                        <Send className="w-3.5 h-3.5" />
-                        {campaign.buttonLabel}
+                        <Eye className="w-3.5 h-3.5" />
+                        Preview &amp; Send
                       </AdminActionButton>
                     </div>
                   </div>
@@ -382,95 +440,46 @@ export default function EventEmailsTab({
         </div>
       )}
 
-      {/* Dry-run Confirmation Modal */}
+      {/* Dry-run Preview & Send Confirmation Modal */}
       {modalState && (
-        <dialog
-          className="modal modal-open"
-          aria-modal="true"
-          aria-labelledby="email-confirm-title"
-        >
-          <div className="modal-box max-w-md space-y-4">
-            <h3 id="email-confirm-title" className="font-bold text-lg">
-              Send {modalState.label}?
-            </h3>
-
-            <div className="text-xs text-base-content/60">
-              Audience: <strong>{modalState.audienceLabel}</strong>
-            </div>
-
-            {modalState.error && (
-              <div role="alert" className="alert alert-error text-xs py-2">
-                <span>{modalState.error}</span>
-              </div>
-            )}
-
-            {modalState.loading ? (
-              <div className="flex items-center gap-3 py-6 justify-center bg-base-200 rounded-lg">
-                <span className="loading loading-spinner loading-sm text-primary" />
-                <span className="text-sm">Calculating eligible recipients...</span>
-              </div>
-            ) : (
-              <div className="bg-base-200 rounded-lg p-4 space-y-2 text-sm">
-                <div className="flex justify-between items-center">
-                  <span className="text-base-content/70">Recipients to email now</span>
-                  <span className="text-xl font-bold text-primary">{modalState.eligible}</span>
-                </div>
-                <div className="flex justify-between items-center text-xs text-base-content/60">
-                  <span>Already received (skipped)</span>
-                  <span>{modalState.skipped}</span>
-                </div>
-              </div>
-            )}
-
-            <label className="label cursor-pointer justify-start gap-3 py-1">
-              <input
-                type="checkbox"
-                className="checkbox checkbox-sm checkbox-primary"
-                checked={modalState.forceResend}
-                disabled={modalState.loading || modalState.sending}
-                onChange={(e) =>
-                  void runDryRunPreview(
-                    modalState.kind,
-                    modalState.label,
-                    modalState.audienceLabel,
-                    e.target.checked
-                  )
-                }
-              />
-              <span className="label-text text-sm">
-                Force resend to registrants who already received this email
-              </span>
-            </label>
-
-            <div className="modal-action">
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                disabled={modalState.sending}
-                onClick={() => setModalState(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm gap-1.5"
-                disabled={modalState.loading || modalState.sending || modalState.eligible === 0}
-                onClick={() => void handleConfirmSend()}
-              >
-                {modalState.sending ? (
-                  <span className="loading loading-spinner loading-xs" />
-                ) : (
-                  <Send className="w-3.5 h-3.5" />
-                )}
-                Send to {modalState.eligible} recipient{modalState.eligible === 1 ? "" : "s"}
-              </button>
-            </div>
-          </div>
-          <div
-            className="modal-backdrop"
-            onClick={() => !modalState.sending && setModalState(null)}
-          />
-        </dialog>
+        <EventEmailPreviewModal
+          label={modalState.label}
+          audienceLabel={modalState.audienceLabel}
+          audience={modalState.audience}
+          audienceOptions={modalState.audienceOptions}
+          forceResend={modalState.forceResend}
+          loading={modalState.loading}
+          sending={modalState.sending}
+          eligible={modalState.eligible}
+          skipped={modalState.skipped}
+          preview={modalState.preview}
+          error={modalState.error}
+          onChangeAudience={(nextAudience) =>
+            void runDryRunPreview(
+              modalState.kind,
+              modalState.label,
+              nextAudience,
+              modalState.audienceLabel,
+              modalState.forceResend,
+              modalState.audienceOptions
+            )
+          }
+          onToggleForceResend={(checked) =>
+            void runDryRunPreview(
+              modalState.kind,
+              modalState.label,
+              modalState.audience,
+              modalState.audienceLabel,
+              checked,
+              modalState.audienceOptions
+            )
+          }
+          onConfirmSend={() => void handleConfirmSend()}
+          onClose={() => {
+            previewRequestSeqRef.current++;
+            setModalState(null);
+          }}
+        />
       )}
     </div>
   );

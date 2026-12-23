@@ -155,6 +155,15 @@ describe("toPublicEvent", () => {
         ],
         speakerEmails: ["cohost@example.com"],
         calendarInvitedEmails: ["private-speaker@example.com", "cohost@example.com"],
+        recordingUrls: [
+          { label: "Public Clip", url: "https://youtube.com/watch?v=pub1", isPublic: true },
+          { label: "Legacy Public", url: "https://youtube.com/watch?v=legacy" },
+          {
+            label: "Private Full Session",
+            url: "https://drive.google.com/file/d/secret/view",
+            isPublic: false,
+          },
+        ],
       })
     );
 
@@ -167,6 +176,11 @@ describe("toPublicEvent", () => {
     expect(pub).not.toHaveProperty("createdBy");
     expect(pub).not.toHaveProperty("updatedBy");
     expect(pub).not.toHaveProperty("remindersSent");
+    expect(pub.recordingUrls).toEqual([
+      { label: "Public Clip", url: "https://youtube.com/watch?v=pub1" },
+      { label: "Legacy Public", url: "https://youtube.com/watch?v=legacy" },
+    ]);
+    expect(JSON.stringify(pub)).not.toContain("drive.google.com/file/d/secret");
     expect(pub.speakers).toEqual([
       {
         name: "Ahsan Ayaz",
@@ -186,11 +200,7 @@ describe("toPublicEvent", () => {
   it("collectSpeakerInviteEmails merges, deduplicates, and excludes host email", () => {
     expect(
       collectSpeakerInviteEmails({
-        speakers: [
-          { email: "  Alice@Example.com " },
-          { email: "" },
-          { email: "host@example.com" },
-        ],
+        speakers: [{ email: "  Alice@Example.com " }, { email: "" }, { email: "host@example.com" }],
         speakerEmails: ["bob@example.com", "alice@example.com"],
         extraEmails: ["BOB@example.com", "charlie@example.com"],
         excludeEmail: "HOST@Example.com",

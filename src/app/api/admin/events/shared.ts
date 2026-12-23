@@ -247,7 +247,13 @@ export function serializeCommunityEvent(
     recapSummaryMarkdown:
       typeof raw.recapSummaryMarkdown === "string" ? raw.recapSummaryMarkdown : null,
     screenshots,
-    recordingUrls: Array.isArray(raw.recordingUrls) ? (raw.recordingUrls as EventRecording[]) : [],
+    recordingUrls: Array.isArray(raw.recordingUrls)
+      ? (raw.recordingUrls as EventRecording[]).map((rec) => ({
+          label: rec.label,
+          url: rec.url,
+          isPublic: rec.isPublic !== false,
+        }))
+      : [],
     meetLink: typeof raw.meetLink === "string" ? raw.meetLink : null,
     googleCalendarEventId:
       typeof raw.googleCalendarEventId === "string" ? raw.googleCalendarEventId : null,

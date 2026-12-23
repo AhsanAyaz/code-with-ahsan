@@ -44,6 +44,7 @@ import AdminEventsPage from "@/app/admin/events/page";
 import AddAttendeesModal from "../AddAttendeesModal";
 import AdminEventsListClient from "../AdminEventsListClient";
 import EventEditorForm from "../EventEditorForm";
+import EventEmailPreviewModal, { toNonNavigatingPreviewHtml } from "../EventEmailPreviewModal";
 import EventEmailsTab from "../EventEmailsTab";
 import EventRegistrationsTab from "../EventRegistrationsTab";
 import {
@@ -173,15 +174,136 @@ describe("admin events UI helpers & components", () => {
     authState.role = "admin";
     const adminHtml = renderToStaticMarkup(
       <EventEmailsTab
-        event={makeSampleEvent()}
+        event={makeSampleEvent({
+          recordingUrls: [
+            { label: "Public Clip", url: "https://youtube.com/watch?v=pub", isPublic: true },
+            {
+              label: "Private Replay",
+              url: "https://drive.google.com/file/d/priv/view",
+              isPublic: false,
+            },
+          ],
+        })}
         onEventUpdated={vi.fn()}
         onRefreshEvent={vi.fn(async () => {})}
       />
     );
     expect(adminHtml).not.toContain("admin-action-lock");
-    expect(adminHtml).toContain("Recap &amp; Recording to All Registrants");
+    expect(adminHtml).toContain("Recap &amp; Recording");
+    expect(adminHtml).toContain("Registrants or attendees");
+    expect(adminHtml).toContain(
+      "Includes 1 email-only recording link hidden from the public event page."
+    );
+    expect(adminHtml).toContain("Preview &amp; Send");
     expect(adminHtml).toContain("30-minute reminder workflow");
     expect(adminHtml).not.toContain("hourly reminder workflow");
+
+    const editorRecordingVisibilityHtml = renderToStaticMarkup(
+      <EventEditorForm
+        mode="edit"
+        event={makeSampleEvent({
+          recordingUrls: [
+            { label: "Public Clip", url: "https://youtube.com/watch?v=pub", isPublic: true },
+            {
+              label: "Private Replay",
+              url: "https://drive.google.com/file/d/priv/view",
+              isPublic: false,
+            },
+          ],
+        })}
+      />
+    );
+    expect(editorRecordingVisibilityHtml).toContain("Show recording 1 on public event page");
+    expect(editorRecordingVisibilityHtml).toContain("Show recording 2 on public event page");
+    expect(editorRecordingVisibilityHtml).toContain(">Public<");
+    expect(editorRecordingVisibilityHtml).toContain(">Email only<");
+  });
+
+  it("renders templated email preview in sandboxed iframe before manual send", () => {
+    const safeHtml = toNonNavigatingPreviewHtml(
+      "<!DOCTYPE html><html><head><title>Test</title></head><body><a href='https://example.com'>Link</a></body></html>"
+    );
+    expect(safeHtml).toContain('<head><base target="_blank"><title>Test</title></head>');
+
+    const modalHtml = renderToStaticMarkup(
+      <EventEmailPreviewModal
+        label="24h Reminder"
+        audienceLabel="Non-declined registrants"
+        forceResend={false}
+        loading={false}
+        sending={false}
+        eligible={12}
+        skipped={3}
+        preview={{
+          subject: "Tomorrow: Building AI Agents",
+          html: "<!DOCTYPE html><html><head></head><body><h2>See you tomorrow, [Attendee Name]!</h2></body></html>",
+        }}
+        error={null}
+        onToggleForceResend={vi.fn()}
+        onConfirmSend={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(modalHtml).toContain("Preview &amp; Send: 24h Reminder");
+    expect(modalHtml).toContain("Tomorrow: Building AI Agents");
+    expect(modalHtml).toContain("Templated Email Preview");
+    expect(modalHtml).toContain('sandbox=""');
+    expect(modalHtml).toContain("srcDoc=");
+    expect(modalHtml).toContain("See you tomorrow, [Attendee Name]!");
+    expect(modalHtml).toContain("Send to 12 recipients");
+    expect(modalHtml).not.toMatch(/<button[^>]*disabled[^>]*>[^<]*Send to 12 recipients/);
+
+    const unavailableHtml = renderToStaticMarkup(
+      <EventEmailPreviewModal
+        label="Feedback to Attendees"
+        audienceLabel="Attended participants only"
+        forceResend={false}
+        loading={false}
+        sending={false}
+        eligible={5}
+        skipped={0}
+        preview={null}
+        error={null}
+        onToggleForceResend={vi.fn()}
+        onConfirmSend={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    expect(unavailableHtml).toContain(
+      "Email preview is unavailable for this campaign configuration."
+    );
+    expect(unavailableHtml).toContain('disabled=""');
+
+    const recapAudienceHtml = renderToStaticMarkup(
+      <EventEmailPreviewModal
+        label="Recap & Recording"
+        audienceLabel="Attended participants only"
+        audience="attended"
+        audienceOptions={[
+          { value: "nonDeclined", label: "All non-declined registrants" },
+          { value: "attended", label: "Attended participants only" },
+        ]}
+        forceResend={false}
+        loading={false}
+        sending={false}
+        eligible={18}
+        skipped={0}
+        preview={{
+          subject: "Recap & Recordings: Building AI Agents",
+          html: "<!DOCTYPE html><html><head></head><body><h2>Recap</h2></body></html>",
+        }}
+        error={null}
+        onChangeAudience={vi.fn()}
+        onToggleForceResend={vi.fn()}
+        onConfirmSend={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    expect(recapAudienceHtml).toContain("All non-declined registrants");
+    expect(recapAudienceHtml).toContain("Attended participants only");
+    expect(recapAudienceHtml).toContain('name="email-campaign-audience"');
+    expect(recapAudienceHtml).toContain('checked="" value="attended"');
   });
 
   it("supports custom emptyLabel in formatLocalTimestamp, preserves unsaved screenshot captions across syncs, and guards unsafe AudienceMeter URLs", () => {
@@ -259,7 +381,9 @@ describe("admin events UI helpers & components", () => {
 
   it("parses speaker invite emails and renders speaker email + calendar invite sync UI even after Calendar is linked", () => {
     expect(
-      parseSpeakerEmailsInput("Jane@Example.com, cohost@example.com; invalid-email, jane@example.com")
+      parseSpeakerEmailsInput(
+        "Jane@Example.com, cohost@example.com; invalid-email, jane@example.com"
+      )
     ).toEqual({
       valid: ["jane@example.com", "cohost@example.com"],
       invalid: ["invalid-email"],

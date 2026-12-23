@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminAccess, logAdminAction } from "@/lib/adminAccess/server";
+import { renderEventCampaignEmailPreview } from "@/lib/events/email";
 import { sendEventEmailCampaign } from "@/lib/events/reminders";
 import { ManualEmailSchema } from "@/types/communityEvents";
 import {
@@ -13,7 +14,7 @@ type RouteContext = { params: Promise<{ eventId: string }> };
 
 /**
  * POST /api/admin/events/[eventId]/emails
- * Admin-only manual campaign trigger or dry-run recipient count preview
+ * Admin-only manual campaign trigger or dry-run recipient count + templated email preview
  * (`h24`, `h1`, `postEvent`, `recap`).
  */
 export async function POST(request: NextRequest, { params }: RouteContext) {
@@ -40,32 +41,40 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     );
   }
 
-  const { kind, forceResend, dryRun } = parsed.data;
+  const { kind, audience, forceResend, dryRun } = parsed.data;
 
   try {
     const result = await sendEventEmailCampaign(eventId, kind, {
+      ...(audience ? { audience } : {}),
       forceResend,
       dryRun,
     });
 
-    if (!dryRun) {
-      await logAdminAction(
-        access.actor,
-        "events.emails.send",
-        {
-          type: "community_event",
-          id: eventId,
-          label: existing.title,
-        },
-        {
-          kind,
-          forceResend,
-          ...result,
-        }
-      );
-
-      revalidateEventPaths(existing.slug);
+    if (dryRun) {
+      const preview = renderEventCampaignEmailPreview(existing, kind);
+      return NextResponse.json({
+        ...result,
+        preview,
+      });
     }
+
+    await logAdminAction(
+      access.actor,
+      "events.emails.send",
+      {
+        type: "community_event",
+        id: eventId,
+        label: existing.title,
+      },
+      {
+        kind,
+        ...(audience ? { audience } : {}),
+        forceResend,
+        ...result,
+      }
+    );
+
+    revalidateEventPaths(existing.slug);
 
     return NextResponse.json(result);
   } catch (error) {

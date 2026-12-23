@@ -74,7 +74,9 @@ export default async function EventDetailPage({ params }: PageProps) {
   const safeFeedbackUrl = isSafePublicUrl(event.audienceMeterFeedbackUrl)
     ? event.audienceMeterFeedbackUrl
     : null;
-  const safeRecordings = (event.recordingUrls ?? []).filter((rec) => isSafePublicUrl(rec.url));
+  const safeRecordings = (event.recordingUrls ?? []).filter(
+    (rec) => rec.isPublic !== false && isSafePublicUrl(rec.url)
+  );
   const safeScreenshots = (event.screenshots ?? []).filter((shot) =>
     isSafePublicUrl(shot.url, true)
   );

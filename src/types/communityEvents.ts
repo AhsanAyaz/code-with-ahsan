@@ -7,6 +7,12 @@ export { isValidIanaTimezone };
 export type CommunityEventStatus = "draft" | "published" | "completed" | "cancelled";
 export type RsvpStatus = "registered" | "confirmed" | "declined";
 export type WebinarEmailKind = "h24" | "h1" | "postEvent" | "recap" | "cancellation";
+export type EventEmailAudience = "nonDeclined" | "attended";
+
+export interface EventEmailPreview {
+  subject: string;
+  html: string;
+}
 
 /**
  * Structural timestamp representation compatible with Firestore Admin `Timestamp`,
@@ -42,7 +48,11 @@ export interface EventScreenshot {
 export interface EventRecording {
   label: string;
   url: string;
+  /** When `false`, excluded from public event pages/APIs and included only in recap emails. Defaults to `true`. */
+  isPublic?: boolean;
 }
+
+export type PublicEventRecording = Omit<EventRecording, "isPublic">;
 
 export interface EventRemindersEnabled {
   h24: boolean;
@@ -136,7 +146,7 @@ export interface PublicCommunityEvent {
   bodyMarkdown: string;
   recapSummaryMarkdown: string | null;
   screenshots: EventScreenshot[];
-  recordingUrls: EventRecording[];
+  recordingUrls: PublicEventRecording[];
   registrationEnabled: boolean;
   registrationClosedAt: string | null;
   capacity: number | null;
@@ -315,6 +325,7 @@ export const EventRecordingSchema = z.object({
     .trim()
     .max(2048)
     .refine(isValidHttpUrl, "Recording URL must use http:// or https://"),
+  isPublic: z.boolean().default(true),
 });
 
 export const RemindersEnabledSchema = z.object({
@@ -444,8 +455,11 @@ export const CancelEventSchema = z.object({
   reason: z.string().trim().max(1000).optional(),
 });
 
+export const EventEmailAudienceSchema = z.enum(["nonDeclined", "attended"]);
+
 export const ManualEmailSchema = z.object({
   kind: z.enum(["h24", "h1", "postEvent", "recap"]),
+  audience: EventEmailAudienceSchema.optional(),
   forceResend: z.boolean().default(false),
   dryRun: z.boolean().default(false),
 });
@@ -667,8 +681,8 @@ export function timestampToIso(value: FirestoreTimestampLike | null | undefined)
 /**
  * Strips all private fields (`meetLink`, `googleCalendarEventId`, `hostCalendarEmail`,
  * `speakerEmails`, `calendarInvitedEmails`, `speakers[].email`, `bannerStoragePath`,
- * `createdBy`, `updatedBy`, `remindersSent`) and serializes timestamps to ISO strings
- * for public SSR/API responses.
+ * `createdBy`, `updatedBy`, `remindersSent`, and email-only `recordingUrls` where
+ * `isPublic === false`) and serializes timestamps to ISO strings for public SSR/API responses.
  */
 export function toPublicEvent(doc: CommunityEventDoc): PublicCommunityEvent {
   const registrationCount = doc.registrationCount ?? 0;
@@ -686,6 +700,12 @@ export function toPublicEvent(doc: CommunityEventDoc): PublicCommunityEvent {
     ...(shot.caption !== undefined ? { caption: shot.caption } : {}),
     uploadedAt: timestampToIso(shot.uploadedAt) ?? String(shot.uploadedAt ?? ""),
   }));
+  const publicRecordings: PublicEventRecording[] = (doc.recordingUrls ?? [])
+    .filter((rec) => rec.isPublic !== false)
+    .map((rec) => ({
+      label: rec.label,
+      url: rec.url,
+    }));
 
   return {
     id: doc.id,
@@ -708,7 +728,7 @@ export function toPublicEvent(doc: CommunityEventDoc): PublicCommunityEvent {
     bodyMarkdown: doc.bodyMarkdown ?? "",
     recapSummaryMarkdown: doc.recapSummaryMarkdown ?? null,
     screenshots,
-    recordingUrls: doc.recordingUrls ?? [],
+    recordingUrls: publicRecordings,
     registrationEnabled: doc.registrationEnabled,
     registrationClosedAt: timestampToIso(doc.registrationClosedAt),
     capacity: doc.capacity ?? null,
