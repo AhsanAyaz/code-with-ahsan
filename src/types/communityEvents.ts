@@ -7,6 +7,7 @@ export { isValidIanaTimezone };
 export type CommunityEventStatus = "draft" | "published" | "completed" | "cancelled";
 export type RsvpStatus = "registered" | "confirmed" | "declined";
 export type WebinarEmailKind = "h24" | "h1" | "postEvent" | "recap" | "cancellation";
+export type EventEmailAudience = "nonDeclined" | "attended";
 
 export interface EventEmailPreview {
   subject: string;
@@ -449,8 +450,11 @@ export const CancelEventSchema = z.object({
   reason: z.string().trim().max(1000).optional(),
 });
 
+export const EventEmailAudienceSchema = z.enum(["nonDeclined", "attended"]);
+
 export const ManualEmailSchema = z.object({
   kind: z.enum(["h24", "h1", "postEvent", "recap"]),
+  audience: EventEmailAudienceSchema.optional(),
   forceResend: z.boolean().default(false),
   dryRun: z.boolean().default(false),
 });

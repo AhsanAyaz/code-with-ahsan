@@ -41,10 +41,11 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     );
   }
 
-  const { kind, forceResend, dryRun } = parsed.data;
+  const { kind, audience, forceResend, dryRun } = parsed.data;
 
   try {
     const result = await sendEventEmailCampaign(eventId, kind, {
+      ...(audience ? { audience } : {}),
       forceResend,
       dryRun,
     });
@@ -67,6 +68,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       },
       {
         kind,
+        ...(audience ? { audience } : {}),
         forceResend,
         ...result,
       }

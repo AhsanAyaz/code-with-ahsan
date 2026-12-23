@@ -1767,6 +1767,7 @@ describe("POST /api/admin/events/[eventId]/emails", () => {
     const liveRes = await emailsPOST(
       makeRequest("http://localhost/api/admin/events/ev-mail/emails", "POST", {
         kind: "recap",
+        audience: "attended",
         forceResend: true,
       }),
       eventParams("ev-mail")
@@ -1775,6 +1776,7 @@ describe("POST /api/admin/events/[eventId]/emails", () => {
     const liveJson = await liveRes.json();
     expect(liveJson).not.toHaveProperty("preview");
     expect(mockSendEventEmailCampaign).toHaveBeenCalledWith("ev-mail", "recap", {
+      audience: "attended",
       forceResend: true,
       dryRun: false,
     });
@@ -1782,7 +1784,7 @@ describe("POST /api/admin/events/[eventId]/emails", () => {
       expect.objectContaining({ role: "admin" }),
       "events.emails.send",
       { type: "community_event", id: "ev-mail", label: "Webinar ev-mail" },
-      expect.objectContaining({ kind: "recap", forceResend: true })
+      expect.objectContaining({ kind: "recap", audience: "attended", forceResend: true })
     );
 
     seedEvent("ev-mail-cancelled", { status: "cancelled" });

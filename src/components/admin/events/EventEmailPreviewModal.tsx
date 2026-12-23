@@ -1,11 +1,18 @@
 "use client";
 
 import { Mail, Send, X } from "lucide-react";
-import type { EventEmailPreview } from "@/types/communityEvents";
+import type { EventEmailAudience, EventEmailPreview } from "@/types/communityEvents";
+
+export interface EventEmailAudienceOption {
+  value: EventEmailAudience;
+  label: string;
+}
 
 export interface EventEmailPreviewModalProps {
   label: string;
   audienceLabel: string;
+  audience?: EventEmailAudience;
+  audienceOptions?: EventEmailAudienceOption[];
   forceResend: boolean;
   loading: boolean;
   sending: boolean;
@@ -13,6 +20,7 @@ export interface EventEmailPreviewModalProps {
   skipped: number;
   preview: EventEmailPreview | null;
   error: string | null;
+  onChangeAudience?: (nextAudience: EventEmailAudience) => void;
   onToggleForceResend: (nextForceResend: boolean) => void;
   onConfirmSend: () => void;
   onClose: () => void;
@@ -33,6 +41,8 @@ export function toNonNavigatingPreviewHtml(html: string): string {
 export default function EventEmailPreviewModal({
   label,
   audienceLabel,
+  audience,
+  audienceOptions,
   forceResend,
   loading,
   sending,
@@ -40,11 +50,15 @@ export default function EventEmailPreviewModal({
   skipped,
   preview,
   error,
+  onChangeAudience,
   onToggleForceResend,
   onConfirmSend,
   onClose,
 }: EventEmailPreviewModalProps) {
   const sendDisabled = loading || sending || eligible === 0 || !preview || Boolean(error);
+  const showAudiencePicker = Boolean(
+    audienceOptions && audienceOptions.length > 1 && onChangeAudience
+  );
 
   return (
     <dialog className="modal modal-open" aria-modal="true" aria-labelledby="email-confirm-title">
@@ -78,8 +92,35 @@ export default function EventEmailPreviewModal({
             </div>
           )}
 
-          {/* Recipient Summary + Force Resend */}
+          {/* Recipient Summary + Audience + Force Resend */}
           <div className="bg-base-200 rounded-lg p-4 space-y-3">
+            {showAudiencePicker && audienceOptions && onChangeAudience && (
+              <fieldset className="space-y-1.5">
+                <legend className="text-xs font-semibold uppercase tracking-wide text-base-content/60">
+                  Send to
+                </legend>
+                <div className="flex flex-wrap gap-3">
+                  {audienceOptions.map((option) => (
+                    <label
+                      key={option.value}
+                      className="label cursor-pointer justify-start gap-2 py-1 px-2.5 rounded-md bg-base-100 border border-base-300"
+                    >
+                      <input
+                        type="radio"
+                        name="email-campaign-audience"
+                        className="radio radio-xs radio-primary"
+                        value={option.value}
+                        checked={audience === option.value}
+                        disabled={loading || sending}
+                        onChange={() => onChangeAudience(option.value)}
+                      />
+                      <span className="label-text text-sm">{option.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+
             {loading ? (
               <div className="flex items-center gap-3 py-1">
                 <span className="loading loading-spinner loading-sm text-primary" />

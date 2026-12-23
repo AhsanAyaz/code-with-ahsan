@@ -12,6 +12,7 @@ import {
   resolveAudienceMeterUrl,
   timestampToDate,
   type CommunityEventDoc,
+  type EventEmailAudience,
   type EventRegistrationDoc,
   type EventRemindersSent,
   type RegistrationEmailsSent,
@@ -25,6 +26,7 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
 export interface SendEventEmailCampaignOptions {
+  audience?: EventEmailAudience;
   forceResend?: boolean;
   reason?: string;
   dryRun?: boolean;
@@ -51,7 +53,7 @@ type EmailTimestampField = keyof RegistrationEmailsSent & keyof EventRemindersSe
 
 interface CampaignConfig {
   timestampField: EmailTimestampField;
-  audience: "nonDeclined" | "attended";
+  audience: EventEmailAudience;
   sendBatch: (
     event: CommunityEventDoc,
     registrations: EventRegistrationDoc[],
@@ -212,7 +214,8 @@ async function executeCampaignForEvent(
     return { eligible: 0, sent: 0, skipped: 0, failed: 0 };
   }
 
-  const targetEntries = await fetchTargetRegistrations(event.id, config.audience);
+  const targetAudience = options.audience ?? config.audience;
+  const targetEntries = await fetchTargetRegistrations(event.id, targetAudience);
   const forceResend = options.forceResend === true;
 
   const toSend: RegistrationEntry[] = [];

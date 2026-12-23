@@ -8,11 +8,12 @@ import { useToast } from "@/contexts/ToastContext";
 import {
   resolveAudienceMeterUrl,
   type CommunityEventDoc,
+  type EventEmailAudience,
   type EventEmailPreview,
   type EventRemindersEnabled,
   type EventRemindersSent,
 } from "@/types/communityEvents";
-import EventEmailPreviewModal from "./EventEmailPreviewModal";
+import EventEmailPreviewModal, { type EventEmailAudienceOption } from "./EventEmailPreviewModal";
 import { extractAdminApiError, formatLocalTimestamp } from "./eventAdminUtils";
 
 type ManualEmailKind = "h24" | "h1" | "postEvent" | "recap";
@@ -52,10 +53,17 @@ const REMINDER_TOGGLES: Array<{
   },
 ];
 
+const RECAP_AUDIENCE_OPTIONS: EventEmailAudienceOption[] = [
+  { value: "nonDeclined", label: "All non-declined registrants" },
+  { value: "attended", label: "Attended participants only" },
+];
+
 const MANUAL_CAMPAIGNS: Array<{
   kind: ManualEmailKind;
   buttonLabel: string;
   audienceLabel: string;
+  defaultAudience: EventEmailAudience;
+  audienceOptions?: EventEmailAudienceOption[];
   description: string;
   sentKey: keyof EventRemindersSent;
 }> = [
@@ -63,6 +71,7 @@ const MANUAL_CAMPAIGNS: Array<{
     kind: "h24",
     buttonLabel: "24h Reminder",
     audienceLabel: "Non-declined registrants",
+    defaultAudience: "nonDeclined",
     description: "Send the 24-hour reminder with RSVP links and event details.",
     sentKey: "h24At",
   },
@@ -70,6 +79,7 @@ const MANUAL_CAMPAIGNS: Array<{
     kind: "h1",
     buttonLabel: "1h Reminder",
     audienceLabel: "Non-declined registrants",
+    defaultAudience: "nonDeclined",
     description: "Send the 1-hour reminder with tracked Google Meet join link.",
     sentKey: "h1At",
   },
@@ -77,14 +87,18 @@ const MANUAL_CAMPAIGNS: Array<{
     kind: "postEvent",
     buttonLabel: "Feedback to Attendees",
     audienceLabel: "Attended participants only",
+    defaultAudience: "attended",
     description: "Send the AudienceMeter feedback email to attendees who joined.",
     sentKey: "postEventAt",
   },
   {
     kind: "recap",
-    buttonLabel: "Recap & Recording to All Registrants",
-    audienceLabel: "All non-declined registrants",
-    description: "Send the post-event recap, recording links, and public recap page link.",
+    buttonLabel: "Recap & Recording",
+    audienceLabel: "Registrants or attendees",
+    defaultAudience: "nonDeclined",
+    audienceOptions: RECAP_AUDIENCE_OPTIONS,
+    description:
+      "Send the post-event recap, recording links, and public recap page link to all registrants or attendees only.",
     sentKey: "recapAt",
   },
 ];
@@ -92,7 +106,9 @@ const MANUAL_CAMPAIGNS: Array<{
 interface DryRunState {
   kind: ManualEmailKind;
   label: string;
+  audience: EventEmailAudience;
   audienceLabel: string;
+  audienceOptions?: EventEmailAudienceOption[];
   forceResend: boolean;
   loading: boolean;
   sending: boolean;
@@ -100,6 +116,14 @@ interface DryRunState {
   skipped: number;
   preview: EventEmailPreview | null;
   error: string | null;
+}
+
+function resolveAudienceLabel(
+  audience: EventEmailAudience,
+  fallbackLabel: string,
+  options?: EventEmailAudienceOption[]
+): string {
+  return options?.find((opt) => opt.value === audience)?.label ?? fallbackLabel;
 }
 
 export default function EventEmailsTab({
@@ -151,14 +175,23 @@ export default function EventEmailsTab({
   const runDryRunPreview = async (
     kind: ManualEmailKind,
     label: string,
-    audienceLabel: string,
-    forceResend: boolean
+    audience: EventEmailAudience,
+    fallbackAudienceLabel: string,
+    forceResend: boolean,
+    audienceOptions?: EventEmailAudienceOption[]
   ) => {
     const requestSeq = ++previewRequestSeqRef.current;
+    const resolvedAudienceLabel = resolveAudienceLabel(
+      audience,
+      fallbackAudienceLabel,
+      audienceOptions
+    );
     setModalState((curr) => ({
       kind,
       label,
-      audienceLabel,
+      audience,
+      audienceLabel: resolvedAudienceLabel,
+      audienceOptions,
       forceResend,
       loading: true,
       sending: false,
@@ -172,7 +205,7 @@ export default function EventEmailsTab({
       const res = await adminFetch(`/api/admin/events/${event.id}/emails`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, forceResend, dryRun: true }),
+        body: JSON.stringify({ kind, audience, forceResend, dryRun: true }),
       });
 
       if (previewRequestSeqRef.current !== requestSeq) return;
@@ -217,14 +250,14 @@ export default function EventEmailsTab({
 
   const handleConfirmSend = async () => {
     if (!modalState || !can("events.emails.send")) return;
-    const { kind, forceResend, label } = modalState;
+    const { kind, audience, forceResend, label } = modalState;
 
     setModalState((curr) => (curr ? { ...curr, sending: true, error: null } : curr));
     try {
       const res = await adminFetch(`/api/admin/events/${event.id}/emails`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, forceResend, dryRun: false }),
+        body: JSON.stringify({ kind, audience, forceResend, dryRun: false }),
       });
 
       if (!res.ok) {
@@ -367,8 +400,10 @@ export default function EventEmailsTab({
                           void runDryRunPreview(
                             campaign.kind,
                             campaign.buttonLabel,
+                            campaign.defaultAudience,
                             campaign.audienceLabel,
-                            false
+                            false,
+                            campaign.audienceOptions
                           );
                         }}
                       >
@@ -400,6 +435,8 @@ export default function EventEmailsTab({
         <EventEmailPreviewModal
           label={modalState.label}
           audienceLabel={modalState.audienceLabel}
+          audience={modalState.audience}
+          audienceOptions={modalState.audienceOptions}
           forceResend={modalState.forceResend}
           loading={modalState.loading}
           sending={modalState.sending}
@@ -407,12 +444,24 @@ export default function EventEmailsTab({
           skipped={modalState.skipped}
           preview={modalState.preview}
           error={modalState.error}
+          onChangeAudience={(nextAudience) =>
+            void runDryRunPreview(
+              modalState.kind,
+              modalState.label,
+              nextAudience,
+              modalState.audienceLabel,
+              modalState.forceResend,
+              modalState.audienceOptions
+            )
+          }
           onToggleForceResend={(checked) =>
             void runDryRunPreview(
               modalState.kind,
               modalState.label,
+              modalState.audience,
               modalState.audienceLabel,
-              checked
+              checked,
+              modalState.audienceOptions
             )
           }
           onConfirmSend={() => void handleConfirmSend()}

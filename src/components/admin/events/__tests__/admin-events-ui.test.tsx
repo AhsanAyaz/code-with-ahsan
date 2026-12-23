@@ -180,7 +180,8 @@ describe("admin events UI helpers & components", () => {
       />
     );
     expect(adminHtml).not.toContain("admin-action-lock");
-    expect(adminHtml).toContain("Recap &amp; Recording to All Registrants");
+    expect(adminHtml).toContain("Recap &amp; Recording");
+    expect(adminHtml).toContain("Registrants or attendees");
     expect(adminHtml).toContain("Preview &amp; Send");
     expect(adminHtml).toContain("30-minute reminder workflow");
     expect(adminHtml).not.toContain("hourly reminder workflow");
@@ -241,6 +242,36 @@ describe("admin events UI helpers & components", () => {
       "Email preview is unavailable for this campaign configuration."
     );
     expect(unavailableHtml).toContain('disabled=""');
+
+    const recapAudienceHtml = renderToStaticMarkup(
+      <EventEmailPreviewModal
+        label="Recap & Recording"
+        audienceLabel="Attended participants only"
+        audience="attended"
+        audienceOptions={[
+          { value: "nonDeclined", label: "All non-declined registrants" },
+          { value: "attended", label: "Attended participants only" },
+        ]}
+        forceResend={false}
+        loading={false}
+        sending={false}
+        eligible={18}
+        skipped={0}
+        preview={{
+          subject: "Recap & Recordings: Building AI Agents",
+          html: "<!DOCTYPE html><html><head></head><body><h2>Recap</h2></body></html>",
+        }}
+        error={null}
+        onChangeAudience={vi.fn()}
+        onToggleForceResend={vi.fn()}
+        onConfirmSend={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    expect(recapAudienceHtml).toContain("All non-declined registrants");
+    expect(recapAudienceHtml).toContain("Attended participants only");
+    expect(recapAudienceHtml).toContain('name="email-campaign-audience"');
+    expect(recapAudienceHtml).toContain('checked="" value="attended"');
   });
 
   it("supports custom emptyLabel in formatLocalTimestamp, preserves unsaved screenshot captions across syncs, and guards unsafe AudienceMeter URLs", () => {
