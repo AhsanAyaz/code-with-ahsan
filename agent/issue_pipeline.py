@@ -16,9 +16,11 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import re
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -33,14 +35,56 @@ IMPLEMENT_COMMENT_MARKER = "<!-- cwa-issue-implementer -->"
 ALLOWED_ASSOCS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
 MAX_COMMENTS = 15
-MAX_FILES_TO_READ = 8
+MAX_FILES_TO_READ = 10
+MAX_IMPORT_FOLLOW_FILES = 4
 MAX_FILE_CHARS = 25_000
 MAX_FILES_TO_CHANGE = 6
-MAX_TREE_PATHS_IN_PROMPT = 350
+MAX_TREE_PATHS_IN_PROMPT = 1200
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
 
 _ALLOWED_TREE_EXTENSIONS = frozenset({
     ".ts", ".tsx", ".js", ".jsx", ".mjs", ".css", ".json", ".md",
 })
+
+_CODE_SEARCH_EXTENSIONS = frozenset({
+    ".ts", ".tsx", ".js", ".jsx", ".mjs",
+})
+
+_NEXTJS_AUTO_ENTRY_NAMES = frozenset({
+    "page.tsx", "page.ts", "page.jsx", "page.js",
+    "route.ts", "route.js",
+    "layout.tsx", "layout.ts", "layout.jsx", "layout.js",
+    "loading.tsx", "loading.ts",
+    "error.tsx", "error.ts",
+    "not-found.tsx", "not-found.ts",
+    "global-error.tsx", "global-error.ts",
+    "template.tsx", "template.ts",
+    "default.tsx", "default.ts",
+    "sitemap.ts", "robots.ts", "manifest.ts",
+    "opengraph-image.tsx", "twitter-image.tsx", "icon.tsx",
+})
+
+_SEARCH_STOPWORDS = frozenset({
+    "the", "and", "for", "that", "this", "with", "from", "have", "been",
+    "should", "would", "could", "there", "their", "about", "into", "instead",
+    "just", "under", "over", "then", "than", "when", "where", "what", "which",
+    "make", "good", "also", "need", "needs", "want", "please", "update",
+    "change", "fix", "add", "issue", "bug", "feature", "text", "call", "called",
+    "option", "first", "well", "more", "some", "very", "only", "still", "like",
+    "auto", "pushed", "loupe", "severity", "major", "minor", "comment", "screenshot",
+    "image", "view", "https", "http", "www", "com", "app", "ink",
+})
+
+_CORE_NAV_AND_HOME_FILES = (
+    "src/components/LayoutWrapper.tsx",
+    "src/data/headerNavLinks.js",
+    "src/components/SideNav.tsx",
+    "src/components/Footer.tsx",
+    "src/components/HomeFAQ.tsx",
+    "src/data/socialReach.ts",
+    "src/app/page.tsx",
+)
 
 FORBIDDEN_PATH_PATTERNS: tuple[str, ...] = (
     ".env",
@@ -318,16 +362,456 @@ def _list_repo_paths(client: httpx.Client, repo: str) -> list[str]:
     return paths
 
 
+def _prioritize_repo_paths(
+    paths: list[str],
+    limit: int = MAX_TREE_PATHS_IN_PROMPT,
+) -> list[str]:
+    """Order repo paths so shared UI/data/lib modules are never crowded out by deep subtrees or docs."""
+    def _rank(p: str) -> tuple[int, str]:
+        if p == "firestore.indexes.json":
+            return (0, p)
+        if p.startswith(("src/components/", "src/data/", "src/constants/")):
+            return (1, p)
+        if p.startswith(("src/lib/", "src/services/", "src/hooks/", "src/utils/", "src/types/", "src/contexts/")):
+            return (2, p)
+        if p.startswith("src/app/"):
+            # Prioritize top-level app files and non-historical routes ahead of archived event years
+            if re.search(r"/202\d/", p):
+                return (5, p)
+            if p.count("/") <= 3:
+                return (3, p)
+            return (4, p)
+        if p.startswith("src/"):
+            return (6, p)
+        return (7, p)
+
+    ordered = sorted(dict.fromkeys(paths), key=_rank)
+    return ordered[:limit]
+
+
+def _extract_search_queries(
+    issue_ctx: dict[str, Any],
+    vision: dict[str, Any] | None = None,
+    extra_instructions: str = "",
+) -> tuple[list[str], list[str]]:
+    """Extract exact quoted UI strings/phrases and search keywords from issue + vision context."""
+    vision = vision or {}
+    # Strip URLs before pulling quoted/numeric strings so signed tokens aren't treated as UI copy
+    raw_texts = [
+        str(issue_ctx.get("title") or ""),
+        str(issue_ctx.get("body") or ""),
+        str(extra_instructions or ""),
+        str(vision.get("visual_summary") or ""),
+        *[str(c.get("body") or "") for c in (issue_ctx.get("comments") or [])],
+    ]
+    cleaned_texts = [re.sub(r"https?://\S+", " ", t) for t in raw_texts]
+    combined = "\n".join(cleaned_texts)
+
+    phrases: list[str] = []
+    seen_phrases: set[str] = set()
+
+    def _add_phrase(candidate: str) -> None:
+        val = candidate.strip().strip(".,;:!?")
+        low = val.lower()
+        if len(val) < 3 or len(val) > 80:
+            return
+        if low in seen_phrases or low in _SEARCH_STOPWORDS:
+            return
+        seen_phrases.add(low)
+        phrases.append(val)
+
+    # 1. Exact quoted strings ("Start Learning", '4,300+', `HomeFAQ`)
+    for pattern in (r'"([^"\n]{3,80})"', r"'([^'\n]{3,80})'", r"`([^`\n]{3,80})`"):
+        for match in re.findall(pattern, combined):
+            _add_phrase(match)
+
+    # 2. Numeric callouts with + or comma (e.g. 4,300+, 5900+)
+    for match in re.findall(r"\b\d[\d,]{2,}\+?", combined):
+        _add_phrase(match)
+
+    # 3. Vision-detected UI elements
+    for elem in (vision.get("ui_elements") or []):
+        _add_phrase(str(elem))
+
+    keywords: list[str] = []
+    seen_kw: set[str] = set()
+
+    def _add_kw(token: str) -> None:
+        tok = token.strip().lower()
+        if len(tok) < 3 or tok in _SEARCH_STOPWORDS or tok in seen_kw:
+            return
+        seen_kw.add(tok)
+        keywords.append(tok)
+
+    for kw in (vision.get("search_keywords") or []):
+        _add_kw(str(kw))
+
+    route_hint = str(issue_ctx.get("route_hint") or vision.get("suspected_route") or "")
+    for seg in re.split(r"[/\s_-]+", route_hint):
+        _add_kw(seg)
+
+    for tok in re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}", combined):
+        _add_kw(tok)
+
+    return phrases[:10], keywords[:15]
+
+
+def _score_file_content(
+    rel_path: str,
+    content: str,
+    phrases: list[str],
+    keywords: list[str],
+    route_segments: list[str],
+) -> tuple[int, list[str]]:
+    """Score a source file by exact UI phrase hits, keyword hits, and path relevance."""
+    score = 0
+    path_lower = rel_path.lower()
+    content_lower = content.lower()
+    matched_lines: list[str] = []
+
+    for seg in route_segments:
+        if seg and seg in path_lower:
+            score += 6
+
+    matched_phrases: list[str] = []
+    for phrase in phrases:
+        p_low = phrase.lower()
+        if p_low in content_lower:
+            score += 20
+            matched_phrases.append(p_low)
+        elif p_low in path_lower:
+            score += 12
+            matched_phrases.append(p_low)
+
+    for kw in keywords:
+        if kw in path_lower:
+            score += 6
+        occ = content_lower.count(kw)
+        if occ > 0:
+            score += min(occ * 2, 8)
+
+    if score > 0 and (
+        path_lower.startswith("src/components/")
+        or path_lower.startswith("src/data/")
+        or path_lower.startswith("src/app/")
+    ):
+        score += 2
+
+    if matched_phrases:
+        for idx, line in enumerate(content.splitlines(), start=1):
+            line_low = line.lower()
+            if any(p in line_low for p in matched_phrases):
+                trimmed = line.strip()[:160]
+                matched_lines.append(f"L{idx}: {trimmed}")
+                if len(matched_lines) >= 3:
+                    break
+
+    return score, matched_lines
+
+
+def _search_codebase_matches(
+    client: httpx.Client,
+    repo: str,
+    repo_paths: list[str],
+    phrases: list[str],
+    keywords: list[str],
+    route_hint: str = "",
+    local_src_dir: Path | None = None,
+    max_matches: int = 8,
+) -> list[dict[str, Any]]:
+    """Find source files containing the exact UI copy/identifiers mentioned in the issue.
+
+    Uses local `src/` when available (intersected with `repo_paths`), and falls back to
+    GitHub Code Search REST API + core UI/path-scored content fetches in Cloud Run.
+    """
+    valid_set = set(repo_paths)
+    route_segments = [
+        seg.lower()
+        for seg in re.split(r"[/\s_-]+", route_hint or "")
+        if len(seg) >= 2
+    ]
+
+    def _is_searchable(rel_path: str) -> bool:
+        if rel_path not in valid_set:
+            return False
+        if not rel_path.startswith("src/"):
+            return False
+        if "__tests__" in rel_path or ".test." in rel_path or ".spec." in rel_path:
+            return False
+        return Path(rel_path).suffix in _CODE_SEARCH_EXTENSIONS
+
+    src_dir = local_src_dir if local_src_dir is not None else (_REPO_ROOT / "src")
+    if src_dir.exists() and src_dir.is_dir():
+        repo_root = src_dir.parent
+        scored: list[dict[str, Any]] = []
+        for rel_path in repo_paths:
+            if not _is_searchable(rel_path):
+                continue
+            full_path = repo_root / rel_path
+            if not full_path.is_file():
+                continue
+            try:
+                content = full_path.read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                continue
+            score, lines = _score_file_content(rel_path, content, phrases, keywords, route_segments)
+            if score > 0:
+                scored.append({"path": rel_path, "score": score, "matched_lines": lines})
+        scored.sort(key=lambda item: (-item["score"], item["path"]))
+        return scored[:max_matches]
+
+    # Cloud Run / GitHub REST API fallback
+    headers = loupe_triage_mcp._github_headers()
+    candidate_paths: list[str] = []
+
+    def _add_candidate(p: str) -> None:
+        if _is_searchable(p) and p not in candidate_paths:
+            candidate_paths.append(p)
+
+    # 1. GitHub Code Search API for top exact quoted UI phrases
+    for phrase in phrases[:4]:
+        if len(phrase) < 3:
+            continue
+        safe_phrase = phrase.replace('"', " ").strip()
+        if not safe_phrase:
+            continue
+        q = quote(f'"{safe_phrase}" repo:{repo} path:src', safe="")
+        try:
+            search_resp = client.get(
+                f"https://api.github.com/search/code?q={q}&per_page=5",
+                headers=headers,
+            )
+            if search_resp.status_code == 200:
+                for item in (search_resp.json().get("items") or []):
+                    _add_candidate(str(item.get("path") or ""))
+        except Exception as exc:
+            logger.debug("GitHub code search skipped for %r: %s", phrase, exc)
+
+    # 2. Core UI/navigation/home files + path-scored candidates
+    for core_path in _CORE_NAV_AND_HOME_FILES:
+        _add_candidate(core_path)
+
+    path_scored: list[tuple[int, str]] = []
+    for rel_path in repo_paths:
+        if not _is_searchable(rel_path):
+            continue
+        p_score, _ = _score_file_content(rel_path, "", phrases, keywords, route_segments)
+        if p_score > 0:
+            path_scored.append((p_score, rel_path))
+    path_scored.sort(key=lambda item: (-item[0], item[1]))
+    for _, rel_path in path_scored[:10]:
+        _add_candidate(rel_path)
+
+    # 3. Fetch content for top candidates and rank by actual content match
+    scored_remote: list[dict[str, Any]] = []
+    for rel_path in candidate_paths[:14]:
+        try:
+            resp = client.get(
+                f"https://api.github.com/repos/{repo}/contents/{rel_path}?ref=main",
+                headers=headers,
+            )
+            if resp.status_code != 200:
+                continue
+            encoded = resp.json().get("content", "")
+            decoded = base64.b64decode(encoded).decode("utf-8", errors="replace")
+            score, lines = _score_file_content(rel_path, decoded, phrases, keywords, route_segments)
+            if score > 0:
+                scored_remote.append({"path": rel_path, "score": score, "matched_lines": lines})
+        except Exception:
+            continue
+
+    scored_remote.sort(key=lambda item: (-item["score"], item["path"]))
+    return scored_remote[:max_matches]
+
+
+def _resolve_local_imports(
+    source_path: str,
+    content: str,
+    valid_path_set: set[str],
+) -> list[str]:
+    """Extract 1-hop local `@/` and relative imports from TS/JS source that exist in the repo."""
+    if not content or not valid_path_set:
+        return []
+    import_specs = re.findall(
+        r"""(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]""",
+        content,
+    )
+    resolved: list[str] = []
+    parent_dir = Path(source_path).parent
+
+    for spec in import_specs:
+        base_candidate: str | None = None
+        if spec.startswith("@/"):
+            base_candidate = f"src/{spec[2:]}"
+        elif spec.startswith("./") or spec.startswith("../"):
+            try:
+                norm = os.path.normpath((parent_dir / spec).as_posix()).replace("\\", "/")
+                base_candidate = norm
+            except Exception:
+                base_candidate = None
+        if not base_candidate:
+            continue
+
+        candidates = [
+            base_candidate,
+            f"{base_candidate}.ts",
+            f"{base_candidate}.tsx",
+            f"{base_candidate}.js",
+            f"{base_candidate}.jsx",
+            f"{base_candidate}/index.ts",
+            f"{base_candidate}/index.tsx",
+            f"{base_candidate}/index.js",
+        ]
+        for cand in candidates:
+            if cand in valid_path_set and cand != source_path and cand not in resolved:
+                resolved.append(cand)
+                break
+
+    return resolved
+
+
+def _is_test_path(path: str) -> bool:
+    low = path.lower()
+    return "__tests__" in low or ".test." in low or ".spec." in low
+
+
+def _is_doc_path(path: str) -> bool:
+    return Path(path).suffix.lower() in {".md", ".mdx"}
+
+
+def _is_nextjs_auto_entry(path: str) -> bool:
+    norm = _normalize_path(path).lstrip("/")
+    if norm in {"src/middleware.ts", "src/middleware.js", "src/proxy.ts", "src/proxy.js"}:
+        return True
+    if norm.startswith("src/app/") and Path(norm).name in _NEXTJS_AUTO_ENTRY_NAMES:
+        return True
+    return False
+
+
+def _is_module_imported_by_other_changes(
+    created_path: str,
+    all_changes: list[dict[str, str]],
+) -> bool:
+    """Return True if any other non-test file in `all_changes` imports/references `created_path`."""
+    norm = _normalize_path(created_path).lstrip("/")
+    no_ext = re.sub(r"\.(tsx?|jsx?|mjs|css)$", "", norm)
+    alias_spec = f"@/{no_ext[4:]}" if no_ext.startswith("src/") else no_ext
+    stem = Path(no_ext).name
+    if stem == "index":
+        stem = Path(no_ext).parent.name
+    parent_and_stem = f"{Path(no_ext).parent.name}/{stem}" if Path(no_ext).parent.name else stem
+
+    import_line_re = re.compile(
+        r"""(?:import|export|require)\b[^\n;]*['"]([^'"]+)['"]"""
+    )
+
+    for other in all_changes:
+        other_path = _normalize_path(other.get("path", "")).lstrip("/")
+        if other_path == norm or _is_test_path(other_path):
+            continue
+        other_content = str(other.get("content") or "")
+        for spec in import_line_re.findall(other_content):
+            clean_spec = re.sub(r"\.(tsx?|jsx?|mjs|css)$", "", spec.strip())
+            if (
+                clean_spec == alias_spec
+                or clean_spec == no_ext
+                or clean_spec.endswith(f"/{parent_and_stem}")
+                or clean_spec.endswith(f"/{stem}")
+                or clean_spec == f"./{stem}"
+            ):
+                return True
+    return False
+
+
+def validate_generated_changes(
+    changes: list[dict[str, str]],
+    original_files: dict[str, str],
+    existing_paths: set[str] | None = None,
+) -> dict[str, Any]:
+    """Deterministically reject hallucinated modifications and unwired/dead newly created files."""
+    accepted: list[dict[str, str]] = []
+    rejected: list[dict[str, str]] = []
+
+    for ch in changes:
+        path = _normalize_path(ch.get("path", ""))
+        action = str(ch.get("action") or "modify").strip().lower()
+
+        if existing_paths is not None:
+            exists_in_repo = path in existing_paths
+            if action == "modify" and not exists_in_repo:
+                rejected.append({
+                    "path": path,
+                    "reason": f"Cannot modify non-existent file `{path}`; modify a real existing file in the repository instead.",
+                })
+                continue
+            if action == "modify" and exists_in_repo and path not in original_files:
+                rejected.append({
+                    "path": path,
+                    "reason": f"Cannot overwrite existing file `{path}` without having read its current content first.",
+                })
+                continue
+            if action == "create" and exists_in_repo:
+                if path in original_files:
+                    ch = {**ch, "action": "modify"}
+                else:
+                    rejected.append({
+                        "path": path,
+                        "reason": f"File `{path}` already exists in the repository and was not read before overwriting.",
+                    })
+                    continue
+
+        accepted.append(ch)
+
+    # Second pass: detect newly created non-test/non-doc/non-route modules that nothing imports (dead code)
+    final_changes: list[dict[str, str]] = []
+    for ch in accepted:
+        path = ch["path"]
+        action = ch["action"]
+        if (
+            action == "create"
+            and not _is_test_path(path)
+            and not _is_doc_path(path)
+            and not _is_nextjs_auto_entry(path)
+            and not _is_module_imported_by_other_changes(path, accepted)
+        ):
+            rejected.append({
+                "path": path,
+                "reason": (
+                    f"Newly created module `{path}` is not imported by any non-test file in this PR "
+                    "(unwired dead code). Edit the real existing component/data file or wire the import."
+                ),
+            })
+            continue
+        final_changes.append(ch)
+
+    # Third pass: fail closed if only test files remain after removing rejected/dead code
+    has_non_test = any(not _is_test_path(ch["path"]) for ch in final_changes)
+    if final_changes and not has_non_test and rejected:
+        for ch in final_changes:
+            rejected.append({
+                "path": ch["path"],
+                "reason": "Dropped test-only file because all production code changes were rejected.",
+            })
+        final_changes = []
+
+    return {
+        "changes": final_changes,
+        "rejected": rejected,
+    }
+
+
 def plan_implementation(
     client: httpx.Client,
     repo: str,
     issue_ctx: dict[str, Any],
     extra_instructions: str = "",
 ) -> dict[str, Any]:
-    """Inspect repo tree + issue context and ask gemini-3.8-flash for an implementation plan."""
+    """Inspect repo tree + content search matches + issue context and ask gemini-3.8-flash for a plan."""
     repo_paths = _list_repo_paths(client, repo)
+    prioritized_paths = _prioritize_repo_paths(repo_paths, limit=MAX_TREE_PATHS_IN_PROMPT)
     valid_path_set = set(repo_paths)
 
+    vision: dict[str, Any] = {}
     visual_note = ""
     screenshot_urls = issue_ctx.get("screenshot_urls") or []
     if screenshot_urls:
@@ -337,9 +821,32 @@ def plan_implementation(
                 issue_title=issue_ctx.get("title", ""),
                 issue_body=issue_ctx.get("body", ""),
             )
-            visual_note = f"\nScreenshot Visual Summary: {vision.get('visual_summary', '')}\n"
+            ui_elems = ", ".join(str(e) for e in (vision.get("ui_elements") or [])[:8])
+            vis_kw = ", ".join(str(k) for k in (vision.get("search_keywords") or [])[:8])
+            visual_note = (
+                f"\nScreenshot Visual Summary: {vision.get('visual_summary', '')}\n"
+                f"Screenshot UI Elements: {ui_elems or 'none'}\n"
+                f"Screenshot Search Keywords: {vis_kw or 'none'}\n"
+                f"Screenshot Suspected Route: {vision.get('suspected_route') or 'none'}\n"
+            )
         except Exception as exc:
             logger.warning("Vision context failed during implement planning: %s", exc)
+
+    phrases, keywords = _extract_search_queries(issue_ctx, vision, extra_instructions)
+    search_matches = _search_codebase_matches(
+        client=client,
+        repo=repo,
+        repo_paths=repo_paths,
+        phrases=phrases,
+        keywords=keywords,
+        route_hint=str(issue_ctx.get("route_hint") or vision.get("suspected_route") or ""),
+    )
+
+    matches_block = "\n".join(
+        f"- `{m['path']}` (score={m['score']})"
+        + (f" — {'; '.join(m['matched_lines'])}" if m.get("matched_lines") else "")
+        for m in search_matches
+    ) or "_None_"
 
     clean_instructions, inst_pii = loupe_triage_mcp.redact_pii(extra_instructions or "")
     comments_block = "\n".join(
@@ -351,14 +858,20 @@ def plan_implementation(
         f"for GitHub issue #{issue_ctx['issue_number']} in `{repo}`.\n\n"
         f"Title: {issue_ctx['title']}\n"
         f"Labels: {', '.join(issue_ctx.get('labels') or []) or 'none'}\n"
-        f"Route Hint: {issue_ctx.get('route_hint') or 'none'}\n"
+        f"Route Hint: {issue_ctx.get('route_hint') or vision.get('suspected_route') or 'none'}\n"
         f"Body:\n{issue_ctx['body']}\n"
         f"{visual_note}\n"
         f"Recent Comments:\n{comments_block}\n\n"
         f"Collaborator Extra Instructions:\n{clean_instructions or '_None_'}\n\n"
-        f"Repository Files (subset of {len(repo_paths)} files):\n"
-        + "\n".join(repo_paths[:MAX_TREE_PATHS_IN_PROMPT])
-        + "\n\nReturn a JSON object with:\n"
+        f"Codebase Content Search Matches (files in `src/` matching UI copy/keywords from this issue):\n"
+        f"{matches_block}\n\n"
+        f"Repository Files ({len(prioritized_paths)} of {len(repo_paths)} files, prioritized for UI/data/lib first):\n"
+        + "\n".join(prioritized_paths)
+        + "\n\nPlanning Rules:\n"
+        "- ALWAYS prioritize inspecting files in `Codebase Content Search Matches` when they match the UI text, component, or data mentioned in the issue.\n"
+        "- For UI, navigation, copy, or component issues, identify the ACTUAL rendered React component and data file used by the UI — never plan to create an unused parallel file.\n"
+        "- Return ONLY exact repo-relative paths from the Repository Files list in `files_to_read`.\n\n"
+        "Return a JSON object with:\n"
         "- \"can_implement\" (bool): true if the issue has enough clarity to implement cleanly in code (<= 6 files); "
         "false if requirements are too ambiguous, require external secrets/infra setup, or are out of scope.\n"
         "- \"issue_type\" (string): strictly \"bug\" or \"feature\".\n"
@@ -380,6 +893,14 @@ def plan_implementation(
         if len(files_to_read) >= MAX_FILES_TO_READ:
             break
 
+    # Auto-seed top content-matched files (with exact phrase hits) if Gemini omitted them
+    for match in search_matches[:4]:
+        if len(files_to_read) >= MAX_FILES_TO_READ:
+            break
+        mp = match["path"]
+        if match.get("matched_lines") and mp in valid_path_set and mp not in files_to_read:
+            files_to_read.append(mp)
+
     return {
         "can_implement": bool(parsed.get("can_implement", True)),
         "issue_type": issue_type,
@@ -387,77 +908,16 @@ def plan_implementation(
         "summary": str(parsed.get("summary") or issue_ctx.get("title", "")),
         "implementation_plan": [str(s) for s in (parsed.get("implementation_plan") or []) if str(s).strip()],
         "files_to_read": files_to_read,
+        "repo_paths": repo_paths,
+        "search_matches": search_matches,
         "pii_types": inst_pii,
     }
 
 
-def generate_multi_file_changes(
-    client: httpx.Client,
-    repo: str,
-    issue_ctx: dict[str, Any],
-    plan: dict[str, Any],
-    extra_instructions: str = "",
-) -> dict[str, Any]:
-    """Read planned files from main and generate multi-file changes with gemini-3.8-flash."""
-    headers = loupe_triage_mcp._github_headers()
-    original_files: dict[str, str] = {}
-
-    for rel_path in plan.get("files_to_read") or []:
-        if is_forbidden_path(rel_path):
-            continue
-        resp = client.get(
-            f"https://api.github.com/repos/{repo}/contents/{rel_path}?ref=main",
-            headers=headers,
-        )
-        if resp.status_code != 200:
-            continue
-        data = resp.json()
-        encoded = data.get("content", "")
-        try:
-            decoded = base64.b64decode(encoded).decode("utf-8", errors="replace")
-        except Exception:
-            decoded = ""
-        original_files[rel_path] = decoded
-
-    files_context = "\n\n".join(
-        f"--- FILE: {path} ---\n{content[:MAX_FILE_CHARS]}"
-        for path, content in original_files.items()
-    ) or "_No existing files read._"
-
-    clean_instructions, _ = loupe_triage_mcp.redact_pii(extra_instructions or "")
-    plan_steps = "\n".join(f"- {s}" for s in (plan.get("implementation_plan") or [])) or "- Implement the requested change."
-
-    prompt = (
-        "You are a senior Next.js App Router, TypeScript, Tailwind CSS, and Firebase engineer implementing "
-        f"GitHub issue #{issue_ctx['issue_number']} in `{repo}`.\n\n"
-        f"Issue Type: {plan.get('issue_type', 'feature')}\n"
-        f"Title: {issue_ctx['title']}\n"
-        f"Body:\n{issue_ctx['body']}\n\n"
-        f"Collaborator Instructions:\n{clean_instructions or '_None_'}\n\n"
-        f"Implementation Plan:\n{plan_steps}\n\n"
-        f"Current File Contents:\n{files_context}\n\n"
-        "Repository Guardrails (MUST follow):\n"
-        "- Produce a minimal, focused, compiling TypeScript/React change.\n"
-        "- Preserve existing imports, exports, and strict TypeScript types.\n"
-        "- When adding pure logic, include a focused Vitest unit test under `src/__tests__/`.\n"
-        "- If you add or edit a Firestore query (`.where()`, `.orderBy()`, `.findNearest()`), "
-        "update `firestore.indexes.json` with the required composite index in the same change.\n"
-        f"- Return at most {MAX_FILES_TO_CHANGE} changed/created files.\n"
-        "- NEVER modify `.env*`, `.github/**`, lockfiles, `agent/pyproject.toml`, `firestore.rules`, or `storage.rules`.\n\n"
-        "Return a JSON object with:\n"
-        "- \"pr_title\" (str): Conventional Commit style title (e.g. \"feat: ...\" or \"fix: ...\").\n"
-        "- \"pr_summary\" (str): 2-4 sentence summary of what was implemented.\n"
-        "- \"test_notes\" (str): brief note on unit tests added or manual verification steps.\n"
-        "- \"changes\" (list[object]): each object has:\n"
-        "    - \"path\" (str): repo-relative path\n"
-        "    - \"action\" (str): \"modify\" or \"create\"\n"
-        "    - \"content\" (str): COMPLETE file content\n"
-        "    - \"summary\" (str): 1-sentence summary of the change in this file\n"
-    )
-
-    parsed = loupe_triage_mcp._call_gemini_json(contents=prompt, model=MODEL)
-    raw_changes = list(parsed.get("changes") or [])
-
+def _parse_and_filter_raw_changes(
+    raw_changes: list[Any],
+    original_files: dict[str, str],
+) -> tuple[list[dict[str, str]], list[str]]:
     valid_changes: list[dict[str, str]] = []
     blocked_paths: list[str] = []
     seen_paths: set[str] = set()
@@ -488,6 +948,129 @@ def generate_multi_file_changes(
         if len(valid_changes) >= MAX_FILES_TO_CHANGE:
             break
 
+    return valid_changes, blocked_paths
+
+
+def generate_multi_file_changes(
+    client: httpx.Client,
+    repo: str,
+    issue_ctx: dict[str, Any],
+    plan: dict[str, Any],
+    extra_instructions: str = "",
+) -> dict[str, Any]:
+    """Read planned files (+ 1-hop local imports) from main and generate validated multi-file changes."""
+    headers = loupe_triage_mcp._github_headers()
+    original_files: dict[str, str] = {}
+    repo_paths_list = plan.get("repo_paths")
+    existing_paths: set[str] | None = set(repo_paths_list) if isinstance(repo_paths_list, list) else None
+
+    def _fetch_file(rel_path: str) -> str | None:
+        if is_forbidden_path(rel_path) or rel_path in original_files:
+            return original_files.get(rel_path)
+        resp = client.get(
+            f"https://api.github.com/repos/{repo}/contents/{rel_path}?ref=main",
+            headers=headers,
+        )
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        encoded = data.get("content", "")
+        try:
+            decoded = base64.b64decode(encoded).decode("utf-8", errors="replace")
+        except Exception:
+            decoded = ""
+        original_files[rel_path] = decoded
+        return decoded
+
+    for rel_path in plan.get("files_to_read") or []:
+        _fetch_file(rel_path)
+
+    # Automatically follow 1-hop local imports (e.g. LayoutWrapper.tsx -> src/data/headerNavLinks.js)
+    if existing_paths:
+        extra_imports: list[str] = []
+        for src_path, content in list(original_files.items()):
+            for imp in _resolve_local_imports(src_path, content, existing_paths):
+                if imp not in original_files and imp not in extra_imports:
+                    extra_imports.append(imp)
+        # Prioritize data/constants/components modules first
+        extra_imports.sort(
+            key=lambda p: (
+                0 if p.startswith(("src/data/", "src/constants/")) else (1 if p.startswith("src/components/") else 2),
+                p,
+            )
+        )
+        for imp_path in extra_imports[:MAX_IMPORT_FOLLOW_FILES]:
+            _fetch_file(imp_path)
+
+    files_context = "\n\n".join(
+        f"--- FILE: {path} ---\n{content[:MAX_FILE_CHARS]}"
+        for path, content in original_files.items()
+    ) or "_No existing files read._"
+
+    clean_instructions, _ = loupe_triage_mcp.redact_pii(extra_instructions or "")
+    plan_steps = "\n".join(f"- {s}" for s in (plan.get("implementation_plan") or [])) or "- Implement the requested change."
+    readable_files_list = ", ".join(f"`{p}`" for p in original_files.keys()) or "_None_"
+
+    base_prompt = (
+        "You are a senior Next.js App Router, TypeScript, Tailwind CSS, and Firebase engineer implementing "
+        f"GitHub issue #{issue_ctx['issue_number']} in `{repo}`.\n\n"
+        f"Issue Type: {plan.get('issue_type', 'feature')}\n"
+        f"Title: {issue_ctx['title']}\n"
+        f"Body:\n{issue_ctx['body']}\n\n"
+        f"Collaborator Instructions:\n{clean_instructions or '_None_'}\n\n"
+        f"Implementation Plan:\n{plan_steps}\n\n"
+        f"Files Loaded Into Context ({len(original_files)}): {readable_files_list}\n\n"
+        f"Current File Contents:\n{files_context}\n\n"
+        "Repository Guardrails (MUST follow):\n"
+        "- Produce a minimal, focused, compiling TypeScript/React change.\n"
+        "- Preserve existing imports, exports, and strict TypeScript types.\n"
+        "- ONLY use `\"action\": \"modify\"` for existing files whose contents appear in `Current File Contents` above. "
+        "NEVER invent a new file path and mark it `modify`.\n"
+        "- NEVER create a standalone/unreferenced source file (e.g. a new constants/helper/component file) unless you ALSO "
+        "modify an existing application file in this PR to import and use it (except Next.js App Router route entries like `src/app/.../page.tsx` or `route.ts`).\n"
+        "- For UI, navigation, copy, or visual issues, you MUST modify the actual rendered React component and/or data module "
+        "that supplies the displayed UI (not just an API route or an unreferenced file).\n"
+        "- When adding pure logic, include a focused Vitest unit test under `src/__tests__/` that imports the REAL modified module.\n"
+        "- If you add or edit a Firestore query (`.where()`, `.orderBy()`, `.findNearest()`), "
+        "update `firestore.indexes.json` with the required composite index in the same change.\n"
+        f"- Return at most {MAX_FILES_TO_CHANGE} changed/created files.\n"
+        "- NEVER modify `.env*`, `.github/**`, lockfiles, `agent/pyproject.toml`, `firestore.rules`, or `storage.rules`.\n\n"
+        "Return a JSON object with:\n"
+        "- \"pr_title\" (str): Conventional Commit style title (e.g. \"feat: ...\" or \"fix: ...\").\n"
+        "- \"pr_summary\" (str): 2-4 sentence summary of what was implemented.\n"
+        "- \"test_notes\" (str): brief note on unit tests added or manual verification steps.\n"
+        "- \"changes\" (list[object]): each object has:\n"
+        "    - \"path\" (str): repo-relative path\n"
+        "    - \"action\" (str): \"modify\" or \"create\"\n"
+        "    - \"content\" (str): COMPLETE file content\n"
+        "    - \"summary\" (str): 1-sentence summary of the change in this file\n"
+    )
+
+    parsed = loupe_triage_mcp._call_gemini_json(contents=base_prompt, model=MODEL)
+    raw_valid, blocked_paths = _parse_and_filter_raw_changes(list(parsed.get("changes") or []), original_files)
+    validation = validate_generated_changes(raw_valid, original_files, existing_paths=existing_paths)
+    valid_changes = validation["changes"]
+    rejected_changes = validation["rejected"]
+
+    # One automatic self-correction retry if validation rejected hallucinated/dead changes and left nothing usable
+    if not valid_changes and rejected_changes and original_files:
+        rejection_notes = "\n".join(
+            f"- `{r['path']}`: {r['reason']}" for r in rejected_changes
+        )
+        retry_prompt = (
+            base_prompt
+            + "\n\nCRITICAL CORRECTION REQUIRED (your previous draft was rejected by automated guardrails):\n"
+            + rejection_notes
+            + f"\nYou MUST edit the actual existing files provided in Current File Contents ({readable_files_list}) "
+            + "and ensure any newly created non-test file is imported by a modified app file. Try again and return valid JSON."
+        )
+        parsed = loupe_triage_mcp._call_gemini_json(contents=retry_prompt, model=MODEL)
+        raw_valid, retry_blocked = _parse_and_filter_raw_changes(list(parsed.get("changes") or []), original_files)
+        blocked_paths = list(dict.fromkeys(blocked_paths + retry_blocked))
+        validation = validate_generated_changes(raw_valid, original_files, existing_paths=existing_paths)
+        valid_changes = validation["changes"]
+        rejected_changes = validation["rejected"]
+
     sensitive_paths = [c["path"] for c in valid_changes if is_sensitive_path(c["path"])]
     prefix = "fix" if plan.get("issue_type") == "bug" else "feat"
     default_title = f"{prefix}: implement #{issue_ctx['issue_number']} — {issue_ctx['title'][:60]}"
@@ -498,6 +1081,8 @@ def generate_multi_file_changes(
         "test_notes": str(parsed.get("test_notes") or "").strip(),
         "changes": valid_changes,
         "blocked_paths": blocked_paths,
+        "rejected_changes": rejected_changes,
+        "files_read": list(original_files.keys()),
         "sensitive_paths": sensitive_paths,
     }
 
@@ -669,6 +1254,21 @@ def _format_draft_pr_body(
             "Human review is mandatory; auto-merge is blocked by PR Certainty.",
         ])
 
+    files_read = generated.get("files_read") or []
+    if files_read:
+        lines.extend([
+            "",
+            f"_Inspected existing files before editing: {', '.join(f'`{p}`' for p in files_read)}._",
+        ])
+
+    rejected = generated.get("rejected_changes") or []
+    if rejected:
+        rejected_paths = ", ".join(f"`{r['path']}`" for r in rejected)
+        lines.extend([
+            "",
+            f"_Note: Integrity guardrail dropped invalid/unwired changes: {rejected_paths}._",
+        ])
+
     blocked = generated.get("blocked_paths") or []
     if blocked:
         lines.extend([
@@ -805,7 +1405,11 @@ def handle_issue_action(
             changes = generated.get("changes") or []
             if not changes:
                 reason = "No valid code diff produced."
-                if generated.get("blocked_paths"):
+                rejected = generated.get("rejected_changes") or []
+                if rejected:
+                    details = "; ".join(f"`{r['path']}`: {r['reason']}" for r in rejected[:4])
+                    reason = f"Proposed changes failed integrity guardrails: {details}"
+                elif generated.get("blocked_paths"):
                     reason = f"All proposed paths were blocked by guardrails: {', '.join(generated['blocked_paths'])}."
                 raw_comment = _format_implement_issue_comment(
                     issue_number=issue_number,
@@ -831,6 +1435,7 @@ def handle_issue_action(
                     "issue_number": issue_number,
                     "reason": reason,
                     "blocked_paths": generated.get("blocked_paths") or [],
+                    "rejected_changes": rejected,
                     "comment_url": comment_url,
                 }
 
