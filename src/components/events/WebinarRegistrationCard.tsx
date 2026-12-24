@@ -1,143 +1,95 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
-import { getApp, getApps } from "firebase/app";
-import { getAuth, onAuthStateChanged, type User } from "firebase/auth";
-import { isSafePublicUrl } from "./eventUtils";
+import { useState } from "react";
 
-interface WebinarRegistrationCardProps {
+export interface WebinarRegistrationCardProps {
   slug: string;
   eventTitle: string;
   spotsRemaining?: number | null;
-}
-
-interface RegistrationSuccessState {
-  alreadyRegistered: boolean;
-  googleCalendarUrl: string;
-  icsUrl: string;
+  buttonText?: string;
 }
 
 export default function WebinarRegistrationCard({
   slug,
   eventTitle,
   spotsRemaining,
+  buttonText = "Register",
 }: WebinarRegistrationCardProps) {
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [website, setWebsite] = useState(""); // honeypot
   const [speakerQuestion, setSpeakerQuestion] = useState("");
-  const [website, setWebsite] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirmation, setConfirmation] = useState<RegistrationSuccessState | null>(null);
+  const [successData, setSuccessData] = useState<{
+    alreadyRegistered: boolean;
+    icsUrl?: string;
+    googleCalendarUrl?: string;
+  } | null>(null);
 
-  useEffect(() => {
-    if (getApps().length === 0) return;
-
-    try {
-      const auth = getAuth(getApp());
-      const unsub = onAuthStateChanged(auth, (user) => {
-        setCurrentUser(user);
-        if (user) {
-          if (user.displayName) {
-            setName((prev) => prev || user.displayName || "");
-          }
-          if (user.email) {
-            setEmail((prev) => prev || user.email || "");
-          }
-        }
-      });
-      return () => unsub();
-    } catch {
-      // Ignore if Firebase client SDK is not initialized
-    }
-  }, []);
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setIsSubmitting(true);
     setError(null);
-    setSubmitting(true);
 
     try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-
-      if (currentUser) {
-        try {
-          const idToken = await currentUser.getIdToken();
-          if (idToken) {
-            headers.Authorization = `Bearer ${idToken}`;
-          }
-        } catch {
-          // Proceed without Bearer token if token refresh fails
-        }
-      }
-
-      const trimmedQuestion = speakerQuestion.trim();
-      const response = await fetch(`/api/events/${encodeURIComponent(slug)}/register`, {
+      const res = await fetch(`/api/events/${encodeURIComponent(slug)}/register`, {
         method: "POST",
-        headers,
+        headers: {
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({
           name: name.trim(),
           email: email.trim(),
-          answers: trimmedQuestion ? { speakerQuestion: trimmedQuestion } : undefined,
           website,
+          answers: speakerQuestion.trim()
+            ? { speakerQuestion: speakerQuestion.trim() }
+            : {},
         }),
       });
 
-      const payload = (await response.json().catch(() => ({}))) as {
-        ok?: boolean;
-        alreadyRegistered?: boolean;
-        googleCalendarUrl?: string;
-        icsUrl?: string;
-        error?: string;
-      };
-
-      if (!response.ok || !payload.ok) {
-        setError(payload.error || "Could not complete registration. Please try again.");
-        return;
+      if (!res.ok) {
+        if (res.status === 409) {
+          throw new Error("Registration is full for this event.");
+        }
+        if (res.status === 429) {
+          throw new Error("Too many registration attempts. Please try again later.");
+        }
+        throw new Error("Failed to register. Please try again.");
       }
 
-      setConfirmation({
-        alreadyRegistered: Boolean(payload.alreadyRegistered),
-        googleCalendarUrl: payload.googleCalendarUrl ?? "",
-        icsUrl: payload.icsUrl ?? `/api/events/${encodeURIComponent(slug)}/ics`,
+      const data = await res.json();
+      setSuccessData({
+        alreadyRegistered: Boolean(data.alreadyRegistered),
+        icsUrl: data.icsUrl,
+        googleCalendarUrl: data.googleCalendarUrl,
       });
-    } catch {
-      setError("Network error while registering. Please check your connection and try again.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "An unexpected error occurred.");
     } finally {
-      setSubmitting(false);
+      setIsSubmitting(false);
     }
-  };
+  }
 
-  if (confirmation) {
-    const safeGcalUrl = isSafePublicUrl(confirmation.googleCalendarUrl)
-      ? confirmation.googleCalendarUrl
-      : null;
-    const safeIcsUrl = isSafePublicUrl(confirmation.icsUrl, true) ? confirmation.icsUrl : null;
-
+  if (successData) {
     return (
-      <div className="card bg-base-200 border border-success/40">
-        <div className="card-body space-y-4">
-          <div className="alert alert-success">
-            <div>
-              <h2 className="font-bold text-base">
-                {confirmation.alreadyRegistered
-                  ? "You're already registered!"
-                  : "You're registered!"}
-              </h2>
-              <p className="text-sm">
-                Check your inbox for your confirmation email and personal Google Meet join link for{" "}
-                <span className="font-medium">{eventTitle}</span>.
-              </p>
-            </div>
-          </div>
+      <div className="card bg-base-200 border border-base-300">
+        <div className="card-body">
+          <h2 className="card-title text-base-content text-xl">
+            {successData.alreadyRegistered
+              ? "You're already registered!"
+              : "You're registered!"}
+          </h2>
+          <p className="text-sm text-base-content/70">
+            {successData.alreadyRegistered
+              ? `We have resent your confirmation email for ${eventTitle}.`
+              : `We've saved your spot for ${eventTitle}. Check your email for details.`}
+          </p>
 
-          <div className="flex flex-wrap gap-3">
-            {safeGcalUrl ? (
+          <div className="flex flex-wrap gap-3 mt-4">
+            {successData.googleCalendarUrl ? (
               <a
-                href={safeGcalUrl}
+                href={successData.googleCalendarUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn-primary btn-sm"
@@ -145,9 +97,13 @@ export default function WebinarRegistrationCard({
                 Add to Google Calendar
               </a>
             ) : null}
-            {safeIcsUrl ? (
-              <a href={safeIcsUrl} download={`${slug}.ics`} className="btn btn-outline btn-sm">
-                Download .ics
+            {successData.icsUrl ? (
+              <a
+                href={successData.icsUrl}
+                download={`${slug}.ics`}
+                className="btn btn-outline btn-sm"
+              >
+                Download (.ics)
               </a>
             ) : null}
           </div>
@@ -159,32 +115,29 @@ export default function WebinarRegistrationCard({
   return (
     <div className="card bg-base-200 border border-base-300">
       <div className="card-body">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-          <h2 className="card-title text-base-content">Reserve your spot</h2>
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <h2 className="card-title text-base-content text-xl">Reserve your spot</h2>
           {typeof spotsRemaining === "number" && spotsRemaining > 0 ? (
             <span className="badge badge-info badge-outline">
-              {spotsRemaining} {spotsRemaining === 1 ? "spot" : "spots"} left
+              {spotsRemaining} {spotsRemaining === 1 ? "spot" : "spots"} remaining
             </span>
           ) : null}
         </div>
-        <p className="text-sm text-base-content/70 mb-4">
-          Register below to receive your calendar invite and personal Google Meet join link by email.
-        </p>
 
         {error ? (
-          <div role="alert" className="alert alert-error mb-4 text-sm">
+          <div role="alert" className="alert alert-error text-sm mb-4">
             <span>{error}</span>
           </div>
         ) : null}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Honeypot field: visually hidden from real users */}
+          {/* Honeypot field for bot protection */}
           <div className="hidden" aria-hidden="true">
-            <label htmlFor={`website-${slug}`}>Website</label>
+            <label htmlFor="website">Website</label>
             <input
-              id={`website-${slug}`}
-              type="text"
+              id="website"
               name="website"
+              type="text"
               tabIndex={-1}
               autoComplete="off"
               value={website}
@@ -192,66 +145,62 @@ export default function WebinarRegistrationCard({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="form-control w-full">
-              <span className="label-text text-sm font-medium mb-1">Full Name *</span>
-              <input
-                type="text"
-                name="name"
-                required
-                maxLength={120}
-                placeholder="Your full name"
-                className="input input-bordered w-full"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                disabled={submitting}
-              />
+          <div className="form-control">
+            <label className="label" htmlFor="register-name">
+              <span className="label-text font-medium text-base-content">Full Name</span>
             </label>
-
-            <label className="form-control w-full">
-              <span className="label-text text-sm font-medium mb-1">Email Address *</span>
-              <input
-                type="email"
-                name="email"
-                required
-                maxLength={320}
-                placeholder="you@example.com"
-                className="input input-bordered w-full"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                disabled={submitting}
-              />
-            </label>
+            <input
+              id="register-name"
+              type="text"
+              required
+              placeholder="e.g. Jane Doe"
+              className="input input-bordered w-full bg-base-100"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              disabled={isSubmitting}
+            />
           </div>
 
-          <label className="form-control w-full">
-            <span className="label-text text-sm font-medium mb-1">
-              Question or topic you&apos;d like covered (optional)
-            </span>
+          <div className="form-control">
+            <label className="label" htmlFor="register-email">
+              <span className="label-text font-medium text-base-content">Email Address</span>
+            </label>
+            <input
+              id="register-email"
+              type="email"
+              required
+              placeholder="e.g. jane@example.com"
+              className="input input-bordered w-full bg-base-100"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={isSubmitting}
+            />
+          </div>
+
+          <div className="form-control">
+            <label className="label" htmlFor="register-question">
+              <span className="label-text font-medium text-base-content">
+                Questions for the speaker (optional)
+              </span>
+            </label>
             <textarea
-              name="speakerQuestion"
-              maxLength={500}
-              rows={3}
-              placeholder="Share a question for the speaker..."
-              className="textarea textarea-bordered w-full"
+              id="register-question"
+              rows={2}
+              placeholder="Anything specific you'd like to learn or ask?"
+              className="textarea textarea-bordered w-full bg-base-100"
               value={speakerQuestion}
               onChange={(e) => setSpeakerQuestion(e.target.value)}
-              disabled={submitting}
+              disabled={isSubmitting}
             />
-          </label>
-
-          <div className="pt-1">
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? (
-                <>
-                  <span className="loading loading-spinner loading-sm" />
-                  Registering...
-                </>
-              ) : (
-                "Register for Webinar"
-              )}
-            </button>
           </div>
+
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="btn btn-primary w-full mt-2"
+          >
+            {isSubmitting ? "Registering..." : buttonText}
+          </button>
         </form>
       </div>
     </div>
