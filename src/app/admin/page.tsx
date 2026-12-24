@@ -2,6 +2,7 @@
 
 import { adminFetch } from "@/lib/adminAccess/client";
 import AdminActionButton from "@/components/admin/AdminActionButton";
+import PeriodActivity from "@/components/admin/PeriodActivity";
 import { useState, useEffect, useRef } from "react";
 import { useToast } from "@/contexts/ToastContext";
 import { AdminStats, Alert } from "@/types/admin";
@@ -385,6 +386,9 @@ export default function AdminOverviewPage() {
           </div>
         )
       )}
+
+      {/* Date-filtered mentorship and project activity (GH#393) */}
+      <PeriodActivity />
 
       {/* ═══════════════════════════════════════════════════════════════════════
           Confirmation Modal — Delete All Archived Discord Channels
