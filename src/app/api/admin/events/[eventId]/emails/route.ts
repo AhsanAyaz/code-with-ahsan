@@ -12,6 +12,8 @@ import {
 
 type RouteContext = { params: Promise<{ eventId: string }> };
 
+export const maxDuration = 60;
+
 /**
  * POST /api/admin/events/[eventId]/emails
  * Admin-only manual campaign trigger or dry-run recipient count + templated email preview
