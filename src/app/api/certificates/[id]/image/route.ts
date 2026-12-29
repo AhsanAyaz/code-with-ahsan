@@ -9,6 +9,7 @@ import {
 import { renderCertificatePng } from "@/lib/certificates/render";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 /** Public PNG of an issued certificate. `?download=1` serves it as an attachment. */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const headers: Record<string, string> = {
     "Content-Type": "image/png",
     // Short cache: an admin may re-issue with a corrected name.
-    "Cache-Control": "public, max-age=300, s-maxage=3600",
+    "Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
   };
   if (request.nextUrl.searchParams.get("download")) {
     headers["Content-Disposition"] =
