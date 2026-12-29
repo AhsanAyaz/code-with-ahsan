@@ -236,7 +236,7 @@ describe("event email templates", () => {
   });
 
   describe("sendEventRecapBatch", () => {
-    it("includes escaped recording links and event page link", async () => {
+    it("promotes a single recording as the primary Watch Recording CTA and links to #recap when public recap exists", async () => {
       vi.mocked(sendEmailBatch).mockResolvedValue([{ to: "alice@example.com", ok: true }]);
       const event = makeEvent();
       const reg = makeRegistration();
@@ -246,10 +246,60 @@ describe("event email templates", () => {
 
       const [payloads] = vi.mocked(sendEmailBatch).mock.calls[0];
       const { html } = payloads[0];
-      expect(html).toContain("https://youtube.com/watch?v=abc123");
+      expect(html).toContain(
+        '<a href="https://youtube.com/watch?v=abc123" class="button" style="margin: 0;">Watch Recording</a>'
+      );
       expect(html).toContain("YouTube &lt;Replay&gt;");
-      expect(html).toContain("https://codewithahsan.dev/events/ai-agents-webinar");
+      expect(html).toContain(
+        '<a href="https://codewithahsan.dev/events/ai-agents-webinar#recap" class="button-secondary">View Event Recap</a>'
+      );
       expect(html).not.toContain(SECRET_MEET_LINK);
+    });
+
+    it("labels the secondary link View Event Page (without #recap) when the only recording is email-only and no public recap exists", async () => {
+      vi.mocked(sendEmailBatch).mockResolvedValue([{ to: "alice@example.com", ok: true }]);
+      const event = makeEvent({
+        recapSummaryMarkdown: null,
+        screenshots: [],
+        recordingUrls: [
+          {
+            label: "Full Workshop Recording",
+            url: "https://nx87038.your-storageshare.de/s/96CpapANrG957eR",
+            isPublic: false,
+          },
+        ],
+      });
+      const reg = makeRegistration();
+
+      await sendEventRecapBatch(event, [reg]);
+      const [payloads] = vi.mocked(sendEmailBatch).mock.calls[0];
+      const { html } = payloads[0];
+      expect(html).toContain(
+        '<a href="https://nx87038.your-storageshare.de/s/96CpapANrG957eR" class="button" style="margin: 0;">Watch Recording</a>'
+      );
+      expect(html).toContain("Full Workshop Recording");
+      expect(html).toContain(
+        '<a href="https://codewithahsan.dev/events/ai-agents-webinar" class="button-secondary">View Event Page</a>'
+      );
+      expect(html).not.toContain("View Event Recap");
+    });
+
+    it("renders a primary CTA button per recording when multiple recordings exist", async () => {
+      vi.mocked(sendEmailBatch).mockResolvedValue([{ to: "alice@example.com", ok: true }]);
+      const event = makeEvent({
+        recordingUrls: [
+          { label: "Part 1", url: "https://example.com/part-1", isPublic: false },
+          { label: "Part 2", url: "https://example.com/part-2", isPublic: false },
+        ],
+      });
+      const reg = makeRegistration();
+
+      await sendEventRecapBatch(event, [reg]);
+      const [payloads] = vi.mocked(sendEmailBatch).mock.calls[0];
+      const { html } = payloads[0];
+      expect(html).toContain('<a href="https://example.com/part-1" class="button">Part 1</a>');
+      expect(html).toContain('<a href="https://example.com/part-2" class="button">Part 2</a>');
+      expect(html).toContain('class="button-secondary">View Event Page</a>');
     });
   });
 
