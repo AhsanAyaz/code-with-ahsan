@@ -1360,8 +1360,9 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
               <div>
                 <span className="text-sm font-semibold">Recording Links</span>
                 <p className="text-xs text-base-content/50">
-                  Included in recap emails. New links default to Email only (hidden from the public
-                  event page); check Public to display a recording on the public event page.
+                  Included in recap emails (send manually from the Emails tab). New links default to
+                  Email only (hidden from the public event page); switch to Public to display a
+                  recording on the public event page.
                 </p>
               </div>
               <button
@@ -1374,65 +1375,81 @@ export default function EventEditorForm({ mode, event, onEventUpdated }: EventEd
               </button>
             </div>
 
-            {recordingUrls.map((rec, idx) => (
-              <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
-                <input
-                  type="text"
-                  className="input input-bordered input-sm md:col-span-4"
-                  placeholder="Label (e.g. Full Session Recording)"
-                  value={rec.label}
-                  onChange={(e) =>
-                    setRecordingUrls((prev) =>
-                      prev.map((item, i) => (i === idx ? { ...item, label: e.target.value } : item))
-                    )
-                  }
-                />
-                <input
-                  type="url"
-                  className="input input-bordered input-sm md:col-span-5"
-                  placeholder="https://youtube.com/watch?v=..."
-                  value={rec.url}
-                  onChange={(e) =>
-                    setRecordingUrls((prev) =>
-                      prev.map((item, i) => (i === idx ? { ...item, url: e.target.value } : item))
-                    )
-                  }
-                />
-                <label
-                  className="label cursor-pointer justify-start gap-2 py-1 px-2.5 rounded-md border border-base-300 bg-base-100 md:col-span-2"
-                  title={
-                    rec.isPublic === false
-                      ? "Email-only: hidden from the public event page, included in recap emails"
-                      : "Public: shown on the public event page and included in recap emails"
-                  }
-                >
+            {recordingUrls.map((rec, idx) => {
+              const isPublic = rec.isPublic !== false;
+              return (
+                <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                   <input
-                    type="checkbox"
-                    className="checkbox checkbox-xs checkbox-primary"
-                    aria-label={`Show recording ${idx + 1} on public event page`}
-                    checked={rec.isPublic !== false}
+                    type="text"
+                    className="input input-bordered input-sm md:col-span-4"
+                    placeholder="Label (e.g. Full Session Recording)"
+                    value={rec.label}
                     onChange={(e) =>
                       setRecordingUrls((prev) =>
                         prev.map((item, i) =>
-                          i === idx ? { ...item, isPublic: e.target.checked } : item
+                          i === idx ? { ...item, label: e.target.value } : item
                         )
                       )
                     }
                   />
-                  <span className="label-text text-xs font-medium whitespace-nowrap">
-                    {rec.isPublic === false ? "Email only" : "Public"}
-                  </span>
-                </label>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm text-error md:col-span-1"
-                  aria-label="Remove recording link"
-                  onClick={() => setRecordingUrls((prev) => prev.filter((_, i) => i !== idx))}
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+                  <input
+                    type="url"
+                    className="input input-bordered input-sm md:col-span-4"
+                    placeholder="https://youtube.com/watch?v=..."
+                    value={rec.url}
+                    onChange={(e) =>
+                      setRecordingUrls((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, url: e.target.value } : item))
+                      )
+                    }
+                  />
+                  <div
+                    role="group"
+                    aria-label={`Visibility for recording ${idx + 1}`}
+                    className="join border border-base-300 rounded-md bg-base-100 p-0.5 md:col-span-3"
+                  >
+                    <button
+                      type="button"
+                      className={`btn btn-xs join-item flex-1 border-0 ${
+                        !isPublic ? "btn-primary" : "btn-ghost text-base-content/60"
+                      }`}
+                      aria-pressed={!isPublic}
+                      title="Email-only: hidden from the public event page, included in recap emails"
+                      onClick={() =>
+                        setRecordingUrls((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, isPublic: false } : item))
+                        )
+                      }
+                    >
+                      Email only
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-xs join-item flex-1 border-0 ${
+                        isPublic ? "btn-primary" : "btn-ghost text-base-content/60"
+                      }`}
+                      aria-pressed={isPublic}
+                      title="Public: shown on the public event page and included in recap emails"
+                      onClick={() =>
+                        setRecordingUrls((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, isPublic: true } : item))
+                        )
+                      }
+                    >
+                      Public
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm text-error md:col-span-1"
+                    aria-label="Remove recording link"
+                    onClick={() => setRecordingUrls((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
