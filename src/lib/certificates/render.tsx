@@ -8,7 +8,7 @@ export const CERTIFICATE_SIZE = { width: 2000, height: 1414 } as const; // A4 la
 
 // Paths are literal so Next's file tracing bundles these into the serverless function.
 const FONT_DIR = path.join(process.cwd(), "src/assets/fonts");
-const LOGO_PATH = path.join(process.cwd(), "public/static/images/logo-squared.png");
+const LOGO_PATH = path.join(process.cwd(), "src/assets/images/certificate-logo.jpg");
 
 let assetsPromise: Promise<{
   fonts: { name: string; data: Buffer; weight: 400 | 600 | 700; style: "normal" }[];
@@ -27,7 +27,7 @@ function loadAssets() {
       { name: "Inter", data: interSemi, weight: 600, style: "normal" },
       { name: "Playfair", data: playfair, weight: 700, style: "normal" },
     ],
-    logo: `data:image/png;base64,${logo.toString("base64")}`,
+    logo: `data:image/jpeg;base64,${logo.toString("base64")}`,
   }));
   assetsPromise.catch(() => (assetsPromise = null));
   return assetsPromise;
@@ -90,28 +90,33 @@ function HexRings({
   rings,
   stroke,
   opacity,
+  gradientId = "hex-neon-grad",
 }: {
   size: number;
   rings: number;
   stroke: string;
   opacity: number;
+  gradientId?: string;
 }) {
   const c = size / 2;
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ opacity }}>
-      <defs>
-        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor={CYAN} />
-          <stop offset="0.55" stopColor={VIOLET} />
-          <stop offset="1" stopColor={PINK} />
-        </linearGradient>
-      </defs>
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+      {stroke === "neon" ? (
+        <defs>
+          <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor={CYAN} />
+            <stop offset="0.55" stopColor={VIOLET} />
+            <stop offset="1" stopColor={PINK} />
+          </linearGradient>
+        </defs>
+      ) : null}
       {Array.from({ length: rings }, (_, i) => (
         <polygon
           key={i}
           points={hex(c, c, c - 4 - i * (c / (rings + 1)))}
           fill="none"
-          stroke={stroke === "neon" ? "url(#g)" : stroke}
+          stroke={stroke === "neon" ? `url(#${gradientId})` : stroke}
+          strokeOpacity={opacity}
           strokeWidth={i === 0 ? 4 : 2}
         />
       ))}
@@ -171,13 +176,28 @@ export async function renderCertificatePng(data: CertificateRenderData): Promise
           <HexRings size={760} rings={6} stroke="neon" opacity={0.3} />
         </div>
 
+        {/* Soft radial halo behind the logo (avoids expensive SVG box-shadow Gaussian blur in resvg-wasm) */}
+        <div
+          style={{
+            position: "absolute",
+            left: 10,
+            top: 40,
+            width: 340,
+            height: 340,
+            borderRadius: 170,
+            display: "flex",
+            background:
+              "radial-gradient(circle, rgba(139,92,246,0.55) 0%, rgba(139,92,246,0.22) 45%, rgba(139,92,246,0) 72%)",
+          }}
+        />
+
         {/* eslint-disable-next-line @next/next/no-img-element -- rendered by next/og, not the browser */}
         <img
           src={logo}
           alt="Code with Ahsan logo"
           width={200}
           height={200}
-          style={{ borderRadius: 44, boxShadow: "0 0 60px rgba(139,92,246,0.55)" }}
+          style={{ borderRadius: 44, position: "relative" }}
         />
         <div
           style={{

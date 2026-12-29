@@ -5,6 +5,7 @@ import {
   certificateId,
   type CertificateDoc,
 } from "..";
+import { renderCertificatePng } from "../render";
 
 describe("certificateId", () => {
   it("is stable per event/role/person and ignores case and whitespace", () => {
@@ -35,5 +36,24 @@ describe("buildCertificateEmail", () => {
     expect(html).not.toContain("<b>x</b>");
     expect(html).toContain("/certificates/CWA-ABCDEF123456");
     expect(subject).toContain("Meetup");
+  });
+});
+
+describe("renderCertificatePng", () => {
+  it("renders a valid PNG buffer using the bundled logo and fonts", async () => {
+    const png = await renderCertificatePng({
+      id: "CWA-ABCDEF123456",
+      role: "participant",
+      name: "Maham Tahir",
+      eventTitle: "AI Engineering & Skills That Actually Matter",
+      eventDateLabel: "December 20, 2026",
+      verifyUrl: "https://www.codewithahsan.dev/certificates/CWA-ABCDEF123456",
+    });
+
+    expect(png.length).toBeGreaterThan(10_000);
+    // PNG magic header: 89 50 4E 47 0D 0A 1A 0A
+    expect(Array.from(png.subarray(0, 8))).toEqual([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
   });
 });
