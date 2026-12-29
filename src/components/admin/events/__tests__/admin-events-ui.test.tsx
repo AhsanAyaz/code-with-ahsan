@@ -216,10 +216,19 @@ describe("admin events UI helpers & components", () => {
         })}
       />
     );
-    expect(editorRecordingVisibilityHtml).toContain("Show recording 1 on public event page");
-    expect(editorRecordingVisibilityHtml).toContain("Show recording 2 on public event page");
-    expect(editorRecordingVisibilityHtml).toContain(">Public<");
-    expect(editorRecordingVisibilityHtml).toContain(">Email only<");
+    expect(editorRecordingVisibilityHtml).toContain('aria-label="Visibility for recording 1"');
+    expect(editorRecordingVisibilityHtml).toContain('aria-label="Visibility for recording 2"');
+    expect(editorRecordingVisibilityHtml).toContain("send manually from the Emails tab");
+    const recordingGroups = editorRecordingVisibilityHtml.match(
+      /role="group" aria-label="Visibility for recording \d+"[\s\S]*?<\/div>/g
+    );
+    expect(recordingGroups).toHaveLength(2);
+    // Recording 1 is Public -> Email only is unpressed, Public is pressed
+    expect(recordingGroups?.[0]).toMatch(/aria-pressed="false"[^>]*>Email only<\/button>/);
+    expect(recordingGroups?.[0]).toMatch(/aria-pressed="true"[^>]*>Public<\/button>/);
+    // Recording 2 is Email only -> Email only is pressed, Public is unpressed
+    expect(recordingGroups?.[1]).toMatch(/aria-pressed="true"[^>]*>Email only<\/button>/);
+    expect(recordingGroups?.[1]).toMatch(/aria-pressed="false"[^>]*>Public<\/button>/);
   });
 
   it("renders templated email preview in sandboxed iframe before manual send", () => {
