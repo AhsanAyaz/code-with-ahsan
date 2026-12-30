@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { db } from "@/lib/firebaseAdmin";
 import { getCurrentCohortId } from "@/lib/ambassador/currentCohort";
 import {
@@ -67,32 +68,31 @@ export default async function AmbassadorsPage() {
         </p>
         {applicationsOpen && (
           <div className="pt-2">
-            <a
+            <Link
               href="/ambassadors/apply"
               className="btn btn-primary btn-lg"
             >
               Apply to become an Ambassador
-            </a>
+            </Link>
           </div>
         )}
       </div>
 
-      {cohortId === null && (
-        <div className="alert alert-info">
-          <span>No active cohort right now. Check back when the next cohort starts.</span>
+      {items.length === 0 ? (
+        <div className="card bg-base-100 shadow-md border border-base-200 text-center p-8 sm:p-12 max-w-xl mx-auto space-y-4">
+          <div className="text-4xl">🌟</div>
+          <h2 className="text-2xl font-semibold">
+            There are no active ambassadors right now
+          </h2>
+          <p className="text-base-content/70">
+            {cohortId === null
+              ? "We're currently between cohorts. Check back soon or stay tuned for our next application cycle!"
+              : applicationsOpen
+              ? "We're currently accepting applications for the new cohort. Be among the first to represent our community!"
+              : "We're preparing for the next cohort. Check back soon to meet our student ambassadors!"}
+          </p>
         </div>
-      )}
-
-      {cohortId !== null && items.length === 0 && (
-        <div className="alert alert-info">
-          <span>
-            The current cohort is just starting — no ambassadors have been
-            accepted yet. Check back soon!
-          </span>
-        </div>
-      )}
-
-      {items.length > 0 && (
+      ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {items.map((a) => (
             <AmbassadorCard key={a.uid} ambassador={a} />
