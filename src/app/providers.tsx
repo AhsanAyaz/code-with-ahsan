@@ -5,6 +5,7 @@ import { AuthContext } from "@/contexts/AuthContext";
 import { ToastProvider } from "@/contexts/ToastContext";
 import { useState } from "react";
 import { usePathname } from "next/navigation";
+import { suppressesSiteOverlays } from "@/lib/routes/chrome";
 import { initializeApp, getApps } from "firebase/app";
 import { getFirestore, connectFirestoreEmulator } from "firebase/firestore";
 import {
@@ -47,7 +48,7 @@ if (typeof window !== "undefined" && getApps().length === 0) {
 export function Providers({ children }: { children: React.ReactNode }) {
   const [showLoginPopup, setShowLoginPopup] = useState(false);
   const pathname = usePathname();
-  const isKitPage = pathname?.startsWith("/kits") ?? false;
+  const hideCookieBanner = suppressesSiteOverlays(pathname);
 
   // Fix hydration mismatch for ThemeProvider if needed, but next-themes handles it usually.
 
@@ -62,7 +63,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         >
           <LoginModal show={showLoginPopup} />
           {children}
-          {!isKitPage && (
+          {!hideCookieBanner && (
             <CookieConsent
               buttonStyle={{
                 backgroundColor: "rgb(99 102 241)",

@@ -2,6 +2,7 @@
 
 import Script from "next/script";
 import { usePathname } from "next/navigation";
+import { suppressesSiteOverlays } from "@/lib/routes/chrome";
 
 type AdsenseProps = {
   pId: string;
@@ -10,7 +11,7 @@ type AdsenseProps = {
 export default function GoogleAdsense({ pId }: AdsenseProps) {
   const pathname = usePathname();
 
-  if (pathname?.startsWith("/kits")) {
+  if (suppressesSiteOverlays(pathname)) {
     return null;
   }
 

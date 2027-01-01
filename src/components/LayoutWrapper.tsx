@@ -10,6 +10,7 @@ import AnnouncementBar from "./AnnouncementBar";
 import { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { START_LEARNING_LINKS, COMMUNITY_LINKS } from "@/data/headerNavLinks";
+import { isKitPath, isLinksPath } from "@/lib/routes/chrome";
 
 const SUBSCRIBE_URL = "https://blog.codewithahsan.dev/#/portal/signup";
 
@@ -20,15 +21,14 @@ const SUBSCRIBE_URL = "https://blog.codewithahsan.dev/#/portal/signup";
  * the bottom, and sit underneath the fixed slide indicator.
  */
 const isPresenterDeck = (pathname: string | null) => /\/host(\/|$)/.test(pathname ?? "");
-const isKitRoute = (pathname: string | null) => pathname?.startsWith("/kits") ?? false;
 const isKitLandingRoute = (pathname: string | null) => /^\/kits\/[^/]+\/?$/.test(pathname ?? "");
 
 const LayoutWrapper = ({ children }: { children: ReactNode }) => {
   const pathname = usePathname();
-  const isKitPage = isKitRoute(pathname);
+  const isKitPage = isKitPath(pathname);
   const hasKitStickyBar = isKitLandingRoute(pathname);
 
-  if (isPresenterDeck(pathname)) {
+  if (isPresenterDeck(pathname) || isLinksPath(pathname)) {
     return <>{children}</>;
   }
 
