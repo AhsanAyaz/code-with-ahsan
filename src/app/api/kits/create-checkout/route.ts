@@ -95,10 +95,11 @@ export async function POST(request: NextRequest) {
     });
   }
 
+  const effectivePricingTier: "standard" | "ppp" = pppDiscountId ? "ppp" : "standard";
   const successUrl = `${resolveSiteUrl()}/kits/${kit.slug}/success?checkout_id={CHECKOUT_ID}`;
   const metadata = buildCheckoutMetadata({
     kitSlug: kit.slug,
-    pricingTier: pricing.pricingTier,
+    pricingTier: effectivePricingTier,
     country: pricing.country,
     marketingOptIn: parsed.data.marketingOptIn,
     utmSource: parsed.data.utmSource,
@@ -126,7 +127,10 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ url: checkout.url }, { status: 200 });
   } catch (error) {
-    logger.error("Polar checkout creation failed", { slug: kit.slug, error });
+    logger.error("Polar checkout creation failed", {
+      slug: kit.slug,
+      error: error instanceof Error ? { name: error.name, message: error.message } : error,
+    });
     return NextResponse.json({ error: "Failed to create checkout session" }, { status: 502 });
   }
 }

@@ -162,7 +162,7 @@ describe("POST /api/kits/create-checkout", () => {
     expect(payload.metadata.utm_campaign).toBe("launch-2027");
   });
 
-  it("falls back cleanly without discount_id if PPP discount env var is missing", async () => {
+  it("falls back cleanly to standard tier without discount_id if PPP discount env var is missing", async () => {
     delete process.env.POLAR_KIT_AI_NATIVE_2027_PPP_DISCOUNT_ID;
 
     const req = makeRequest({ slug: "ai-native-dev-2027" }, { "x-vercel-ip-country": "PK" });
@@ -172,7 +172,7 @@ describe("POST /api/kits/create-checkout", () => {
 
     const payload = createCheckoutMock.mock.calls[0][0];
     expect(payload).not.toHaveProperty("discount_id");
-    expect(payload.metadata.pricing_tier).toBe("ppp");
+    expect(payload.metadata.pricing_tier).toBe("standard");
   });
 
   it("returns 404 for unknown kit slug", async () => {
