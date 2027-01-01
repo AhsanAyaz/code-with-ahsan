@@ -20,17 +20,25 @@ const SUBSCRIBE_URL = "https://blog.codewithahsan.dev/#/portal/signup";
  * the bottom, and sit underneath the fixed slide indicator.
  */
 const isPresenterDeck = (pathname: string | null) => /\/host(\/|$)/.test(pathname ?? "");
+const isKitRoute = (pathname: string | null) => pathname?.startsWith("/kits") ?? false;
+const isKitLandingRoute = (pathname: string | null) => /^\/kits\/[^/]+\/?$/.test(pathname ?? "");
 
 const LayoutWrapper = ({ children }: { children: ReactNode }) => {
   const pathname = usePathname();
+  const isKitPage = isKitRoute(pathname);
+  const hasKitStickyBar = isKitLandingRoute(pathname);
 
   if (isPresenterDeck(pathname)) {
     return <>{children}</>;
   }
 
   return (
-    <div className="flex flex-col min-h-screen">
-      <AnnouncementBar />
+    <div
+      className={`flex flex-col min-h-screen ${
+        isKitPage ? "bg-[#0b0d12] [&>footer]:mt-0" : ""
+      } ${hasKitStickyBar ? "max-md:[&>footer]:pb-28" : ""}`.trim()}
+    >
+      {!isKitPage && <AnnouncementBar />}
       <header className="navbar bg-base-100 px-4 sm:px-8 md:px-12 lg:px-16 z-50 sticky top-0">
         <div className="navbar-start gap-2">
           <Link

@@ -4,9 +4,15 @@ import { ThemeProvider } from "next-themes";
 import { AuthContext } from "@/contexts/AuthContext";
 import { ToastProvider } from "@/contexts/ToastContext";
 import { useState } from "react";
+import { usePathname } from "next/navigation";
 import { initializeApp, getApps } from "firebase/app";
 import { getFirestore, connectFirestoreEmulator } from "firebase/firestore";
-import { initializeAuth, connectAuthEmulator, browserLocalPersistence, browserPopupRedirectResolver } from "firebase/auth";
+import {
+  initializeAuth,
+  connectAuthEmulator,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+} from "firebase/auth";
 import CookieConsent from "react-cookie-consent";
 import LoginModal from "@/components/LoginModal";
 
@@ -28,9 +34,9 @@ if (typeof window !== "undefined" && getApps().length === 0) {
       connectFirestoreEmulator(getFirestore(app), "localhost", 8080);
       // Use initializeAuth so the emulator URL is set before any token refresh fires
       const auth = initializeAuth(app, {
-          persistence: browserLocalPersistence,
-          popupRedirectResolver: browserPopupRedirectResolver,
-        });
+        persistence: browserLocalPersistence,
+        popupRedirectResolver: browserPopupRedirectResolver,
+      });
       connectAuthEmulator(auth, "http://localhost:9099", { disableWarnings: true });
     }
   } catch (e) {
@@ -40,6 +46,8 @@ if (typeof window !== "undefined" && getApps().length === 0) {
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [showLoginPopup, setShowLoginPopup] = useState(false);
+  const pathname = usePathname();
+  const isKitPage = pathname?.startsWith("/kits") ?? false;
 
   // Fix hydration mismatch for ThemeProvider if needed, but next-themes handles it usually.
 
@@ -49,28 +57,30 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <AuthContext.Provider
           value={{
             showLoginPopup,
-            setShowLoginPopup: setShowLoginPopup as any,
+            setShowLoginPopup,
           }}
         >
           <LoginModal show={showLoginPopup} />
           {children}
-          <CookieConsent
-            buttonStyle={{
-              backgroundColor: "rgb(99 102 241)",
-              color: "white",
-              borderRadius: "4px",
-            }}
-            style={{
-              position: "fixed",
-              bottom: 0,
-              left: 0,
-              right: 0,
-              zIndex: 9999,
-            }}
-            overlay={false}
-          >
-            This website uses cookies to enhance the user experience.
-          </CookieConsent>
+          {!isKitPage && (
+            <CookieConsent
+              buttonStyle={{
+                backgroundColor: "rgb(99 102 241)",
+                color: "white",
+                borderRadius: "4px",
+              }}
+              style={{
+                position: "fixed",
+                bottom: 0,
+                left: 0,
+                right: 0,
+                zIndex: 9999,
+              }}
+              overlay={false}
+            >
+              This website uses cookies to enhance the user experience.
+            </CookieConsent>
+          )}
         </AuthContext.Provider>
       </ToastProvider>
     </ThemeProvider>

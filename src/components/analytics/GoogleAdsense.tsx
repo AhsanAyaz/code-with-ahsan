@@ -1,10 +1,19 @@
+"use client";
+
 import Script from "next/script";
+import { usePathname } from "next/navigation";
 
 type AdsenseProps = {
   pId: string;
 };
 
 export default function GoogleAdsense({ pId }: AdsenseProps) {
+  const pathname = usePathname();
+
+  if (pathname?.startsWith("/kits")) {
+    return null;
+  }
+
   return (
     <Script
       async
