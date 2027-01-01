@@ -14,9 +14,17 @@ export interface KitSuccessViewProps {
   kit: KitConfig;
   isInAppBrowser: boolean;
   checkoutId?: string;
+  portalUrl?: string;
+  isPortalAuthenticated?: boolean;
 }
 
-export default function KitSuccessView({ kit, isInAppBrowser, checkoutId }: KitSuccessViewProps) {
+export default function KitSuccessView({
+  kit,
+  isInAppBrowser,
+  checkoutId,
+  portalUrl,
+  isPortalAuthenticated = false,
+}: KitSuccessViewProps) {
   return (
     <div className="min-h-[calc(100vh-84px)] bg-[#0b0d12] text-slate-100 selection:bg-[#8f27e0]/40 selection:text-white px-5 sm:px-8 py-12 sm:py-20">
       <div className="mx-auto max-w-2xl space-y-8">
@@ -83,6 +91,23 @@ export default function KitSuccessView({ kit, isInAppBrowser, checkoutId }: KitS
               </p>
             </div>
           </div>
+
+          {portalUrl && (
+            <div className="pt-1">
+              <a
+                href={portalUrl}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#8f27e0] hover:bg-[#7b1fc4] px-5 py-3 text-sm sm:text-base font-semibold text-white transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#bda4f5]"
+              >
+                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {isPortalAuthenticated ? "Download Your Kit Now" : "Open Polar Downloads Portal"}
+                </span>
+                <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+              </a>
+            </div>
+          )}
 
           <div className="border-t border-white/10 pt-4 text-sm text-slate-300 space-y-2">
             <p>

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { getKitBySlug } from "@/lib/kits/catalog";
+import { resolvePolarCustomerPortalUrl } from "@/lib/kits/polar";
 import { isInAppWebView, sanitizeCheckoutId } from "@/lib/kits/webview";
 import KitSuccessView from "@/components/kits/KitSuccessView";
 
@@ -34,6 +35,15 @@ export default async function KitSuccessPage({ params, searchParams }: KitSucces
   const userAgent = requestHeaders.get("user-agent");
   const isInAppBrowser = isInAppWebView(userAgent);
   const checkoutId = sanitizeCheckoutId(resolvedSearchParams.checkout_id);
+  const { portalUrl, isAuthenticated } = await resolvePolarCustomerPortalUrl(checkoutId, kit.slug);
 
-  return <KitSuccessView kit={kit} isInAppBrowser={isInAppBrowser} checkoutId={checkoutId} />;
+  return (
+    <KitSuccessView
+      kit={kit}
+      isInAppBrowser={isInAppBrowser}
+      checkoutId={checkoutId}
+      portalUrl={portalUrl}
+      isPortalAuthenticated={isAuthenticated}
+    />
+  );
 }
