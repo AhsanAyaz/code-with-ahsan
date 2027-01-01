@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { PPP_COUNTRIES, getKitBySlug, resolveKitPricing, sanitizeUtm } from "@/lib/kits/catalog";
+import {
+  PPP_COUNTRIES,
+  getKitBySlug,
+  resolveDisplayPricing,
+  resolveKitPricing,
+  sanitizeUtm,
+} from "@/lib/kits/catalog";
 
 describe("PPP_COUNTRIES", () => {
   it("contains the exact closed set of 18 ISO-2 country codes", () => {
@@ -119,6 +125,35 @@ describe("resolveKitPricing", () => {
     expect(resolveKitPricing(kit, "")).toEqual(expectedStandardUs);
     expect(resolveKitPricing(kit, "   ")).toEqual(expectedStandardUs);
     expect(resolveKitPricing(kit, "INVALID")).toEqual(expectedStandardUs);
+  });
+});
+
+describe("resolveDisplayPricing", () => {
+  it("shows PPP pricing when PPP discount env is configured", () => {
+    const kit = getKitBySlug("ai-native-dev-2027")!;
+    expect(resolveDisplayPricing(kit, "PK", true)).toEqual({
+      country: "PK",
+      pricingTier: "ppp",
+      priceCents: 400,
+      formattedPrice: "$4",
+      isPpp: true,
+    });
+  });
+
+  it("falls back to US standard $9 pricing when PPP discount env is unset", () => {
+    const kit = getKitBySlug("ai-native-dev-2027")!;
+    const expectedStandardUs = {
+      country: "US",
+      pricingTier: "standard",
+      priceCents: 900,
+      formattedPrice: "$9",
+      isPpp: false,
+    };
+
+    expect(resolveDisplayPricing(kit, "PK", false)).toEqual(expectedStandardUs);
+    expect(resolveDisplayPricing(kit, "IN", false)).toEqual(expectedStandardUs);
+    expect(resolveDisplayPricing(kit, "SE", false)).toEqual(expectedStandardUs);
+    expect(resolveDisplayPricing(kit, null, false)).toEqual(expectedStandardUs);
   });
 });
 

@@ -212,6 +212,18 @@ export function resolveKitPricing(
   };
 }
 
+/**
+ * Resolves storefront display pricing while preventing a buyer from seeing PPP
+ * pricing when the Polar PPP discount env var is unset in production.
+ */
+export function resolveDisplayPricing(
+  kit: KitConfig,
+  rawCountry: string | null | undefined,
+  hasPppDiscount: boolean
+): ResolvedKitPricing {
+  return resolveKitPricing(kit, hasPppDiscount ? rawCountry : null);
+}
+
 export function sanitizeUtm(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;

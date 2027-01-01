@@ -18,7 +18,7 @@ export function getPolarClient(): Polar | null {
   }
 
   const environment: Environment =
-    process.env.POLAR_SERVER === "sandbox" ? "sandbox" : "production";
+    process.env.POLAR_SERVER?.trim().toLowerCase() === "sandbox" ? "sandbox" : "production";
   const cacheKey = `${environment}:${accessToken}`;
 
   if (cachedClient && cachedCacheKey === cacheKey) {

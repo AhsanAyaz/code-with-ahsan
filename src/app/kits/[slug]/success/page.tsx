@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Order Confirmed | Code with Ahsan",
+  referrer: "no-referrer",
   robots: {
     index: false,
     follow: false,

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import { getKitBySlug, resolveKitPricing, sanitizeUtm } from "@/lib/kits/catalog";
+import { getKitBySlug, resolveDisplayPricing, sanitizeUtm } from "@/lib/kits/catalog";
 import KitLandingView from "@/components/kits/KitLandingView";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +22,7 @@ export async function generateMetadata({ params }: KitPageProps): Promise<Metada
     };
   }
 
-  const ogImage = kit.previewImages[0];
+  const ogImagePath = `/kits/${kit.slug}/og-card.png`;
   const canonicalPath = `/kits/${kit.slug}`;
 
   return {
@@ -37,22 +37,20 @@ export async function generateMetadata({ params }: KitPageProps): Promise<Metada
       type: "website",
       url: canonicalPath,
       siteName: "Code with Ahsan",
-      images: ogImage
-        ? [
-            {
-              url: ogImage.src,
-              width: 1242,
-              height: 1756,
-              alt: ogImage.alt,
-            },
-          ]
-        : [],
+      images: [
+        {
+          url: ogImagePath,
+          width: 1200,
+          height: 630,
+          alt: `${kit.title} overview and architecture preview`,
+        },
+      ],
     },
     twitter: {
       card: "summary_large_image",
       title: kit.title,
       description: kit.subtitle,
-      images: ogImage ? [ogImage.src] : [],
+      images: [ogImagePath],
     },
   };
 }
@@ -70,11 +68,18 @@ export default async function KitPage({ params, searchParams }: KitPageProps) {
 
   const headerCountry = requestHeaders.get("x-vercel-ip-country");
   const devCountryOverride =
-    process.env.NODE_ENV === "development" && typeof resolvedSearchParams.country === "string"
+    process.env.NODE_ENV === "development" &&
+    typeof resolvedSearchParams.country === "string" &&
+    resolvedSearchParams.country.trim().length > 0
       ? resolvedSearchParams.country
       : undefined;
+  const hasPppDiscount = Boolean(process.env[kit.polarPppDiscountIdEnv]?.trim());
 
-  const pricing = resolveKitPricing(kit, devCountryOverride ?? headerCountry);
+  const pricing = resolveDisplayPricing(
+    kit,
+    devCountryOverride ?? headerCountry,
+    hasPppDiscount || Boolean(devCountryOverride)
+  );
 
   const utm = {
     utmSource: sanitizeUtm(resolvedSearchParams.utm_source),
