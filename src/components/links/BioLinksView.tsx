@@ -52,7 +52,7 @@ const RESOURCE_ROWS: readonly ResourceRow[] = [
     icon: "courses",
   },
   {
-    title: "Developer Community (4,600+ Devs)",
+    title: "Developer Community (5,900+ Devs)",
     detail: "Free Discord, mentorship, open-source projects",
     href: "https://discord.gg/J7JHsuh",
     external: true,
