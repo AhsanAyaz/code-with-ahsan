@@ -40,7 +40,7 @@ const RESOURCE_ROWS: readonly ResourceRow[] = [
   },
   {
     title: "Free Engineering Guides & Newsletter",
-    detail: "Angular 22, Google ADK, Claude Code & real scars",
+    detail: "4,200+ devs · Angular 22, Google ADK, Claude Code",
     href: "https://blog.codewithahsan.dev",
     external: true,
     icon: "guides",
