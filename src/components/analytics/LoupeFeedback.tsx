@@ -1,13 +1,16 @@
 "use client";
 
 import { init, destroy } from "@loupeink/web-sdk";
+import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 
 export default function LoupeFeedback() {
   const apiKey = process.env.NEXT_PUBLIC_LOUPE_API_KEY;
+  const pathname = usePathname();
+  const isKitPage = pathname === "/kits" || (pathname?.startsWith("/kits/") ?? false);
 
   useEffect(() => {
-    if (apiKey) {
+    if (apiKey && !isKitPage) {
       init({
         apiKey,
         position: "bottom-right",
@@ -17,9 +20,9 @@ export default function LoupeFeedback() {
       });
       return () => destroy();
     }
-  }, [apiKey]);
+  }, [apiKey, isKitPage]);
 
-  if (!apiKey) return null;
+  if (!apiKey || isKitPage) return null;
 
   return null;
 }
