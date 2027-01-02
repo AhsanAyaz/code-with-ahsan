@@ -93,7 +93,7 @@ export default function BioLinksView({ kitHref, kitPricing }: BioLinksViewProps)
         <header className="flex items-center gap-4">
           <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-full border border-slate-700/80 bg-[#121620]">
             <Image
-              src="/static/images/avatar.jpeg"
+              src="/static/images/pfp.jpeg"
               alt="Muhammad Ahsan Ayaz"
               width={64}
               height={64}

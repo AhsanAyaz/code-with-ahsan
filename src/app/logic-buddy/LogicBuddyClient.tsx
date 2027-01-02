@@ -438,7 +438,7 @@ export default function LogicBuildingPage() {
                         <div className="w-10 rounded-full">
                           <img
                             alt="AI Mentor"
-                            src="/static/images/avatar.jpeg"
+                            src="/static/images/pfp.jpeg"
                           />
                         </div>
                       </div>
@@ -459,7 +459,7 @@ export default function LogicBuildingPage() {
                             <div className="w-10 rounded-full">
                               <img
                                 alt="AI Mentor"
-                                src="/static/images/avatar.jpeg"
+                                src="/static/images/pfp.jpeg"
                               />
                             </div>
                           </div>

@@ -9,7 +9,7 @@ export default function FounderCredibility() {
           {/* Photo */}
           <div className="flex-shrink-0">
             <Image
-              src="/static/images/avatar.jpeg"
+              src="/static/images/pfp.jpeg"
               alt="Muhammad Ahsan Ayaz"
               width={160}
               height={160}

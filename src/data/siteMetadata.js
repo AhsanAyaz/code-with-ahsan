@@ -8,7 +8,7 @@ const siteMetadata = {
   siteUrl: "https://codewithahsan.dev",
   siteRepo: "https://github.com/code-with-ahsan/code-with-ahsan",
   siteLogo: "/static/images/logo.png",
-  image: "/static/images/avatar.jpeg",
+  image: "/static/images/pfp.jpeg",
   socialBanner: "/images/home-og.png",
   email: "ahsan.ubitian@gmail.com",
   github: "https://github.com/ahsanayaz",
