@@ -378,7 +378,7 @@ export default function LogicBuildingPage() {
                       Bonus Stage! 🌟
                     </h2>
                     <p className="mb-4">
-                      You've completed the core set. Ready for an infinite
+                      You&apos;ve completed the core set. Ready for an infinite
                       stream of challenges?
                     </p>
                     <button
