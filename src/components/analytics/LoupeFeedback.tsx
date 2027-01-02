@@ -1,13 +1,17 @@
 "use client";
 
 import { init, destroy } from "@loupeink/web-sdk";
+import { usePathname } from "next/navigation";
 import { useEffect } from "react";
+import { suppressesSiteOverlays } from "@/lib/routes/chrome";
 
 export default function LoupeFeedback() {
   const apiKey = process.env.NEXT_PUBLIC_LOUPE_API_KEY;
+  const pathname = usePathname();
+  const hideOverlay = suppressesSiteOverlays(pathname);
 
   useEffect(() => {
-    if (apiKey) {
+    if (apiKey && !hideOverlay) {
       init({
         apiKey,
         position: "bottom-right",
@@ -17,9 +21,9 @@ export default function LoupeFeedback() {
       });
       return () => destroy();
     }
-  }, [apiKey]);
+  }, [apiKey, hideOverlay]);
 
-  if (!apiKey) return null;
+  if (!apiKey || hideOverlay) return null;
 
   return null;
 }
