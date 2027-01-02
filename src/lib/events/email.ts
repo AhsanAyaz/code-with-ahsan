@@ -317,28 +317,53 @@ function buildEventRecapEmail(
   const subject = `Recap & Recordings: ${sanitizeSubjectTitle(event.title)}`;
 
   const recordings = (event.recordingUrls ?? []).filter((rec) => isSafeHttpUrl(rec.url));
-  const recordingsHtml =
-    recordings.length > 0
-      ? `
-        <div class="info-box">
-          <p style="margin: 0 0 8px;"><strong>Session Recordings:</strong></p>
-          <ul style="margin: 0; padding-left: 20px;">
-            ${recordings
-              .map(
-                (rec) => `<li><a href="${htmlEscape(rec.url)}">${htmlEscape(rec.label)}</a></li>`
-              )
-              .join("")}
-          </ul>
+  const hasPublicRecap = Boolean(
+    event.recapSummaryMarkdown?.trim() ||
+    (event.screenshots ?? []).length > 0 ||
+    recordings.some((rec) => rec.isPublic !== false)
+  );
+  const eventCtaHref = hasPublicRecap ? `${safeEventUrl}#recap` : safeEventUrl;
+  const eventCtaLabel = hasPublicRecap ? "View Event Recap" : "View Event Page";
+
+  let recordingsHtml = "";
+  if (recordings.length === 1) {
+    const rec = recordings[0];
+    const safeRecUrl = htmlEscape(rec.url);
+    const safeRecLabel = htmlEscape(rec.label?.trim() || "Session Recording");
+    recordingsHtml = `
+        <div class="highlight">
+          <p style="margin: 0 0 12px;"><strong>Session Recording:</strong> ${safeRecLabel}</p>
+          <p style="margin: 0;"><a href="${safeRecUrl}" class="button" style="margin: 0;">Watch Recording</a></p>
         </div>
-      `
-      : "";
+      `;
+  } else if (recordings.length > 1) {
+    recordingsHtml = `
+        <div class="highlight">
+          <p style="margin: 0 0 12px;"><strong>Session Recordings:</strong></p>
+          <div>
+            ${recordings
+              .map((rec) => {
+                const safeRecUrl = htmlEscape(rec.url);
+                const safeRecLabel = htmlEscape(rec.label?.trim() || "Watch Recording");
+                return `<a href="${safeRecUrl}" class="button">${safeRecLabel}</a>`;
+              })
+              .join("")}
+          </div>
+        </div>
+      `;
+  }
+
+  const eventIntro = hasPublicRecap
+    ? "Check out the full event recap, notes, and resources on the event page:"
+    : "View the event details on the Code with Ahsan site:";
+  const eventButtonClass = recordings.length > 0 ? "button-secondary" : "button";
 
   const bodyHtml = `
       <h2>Recap: ${htmlEscape(event.title)}</h2>
       <p>Hi ${htmlEscape(recipient.name)}, thanks for being part of <strong>${htmlEscape(event.title)}</strong>!</p>
       ${recordingsHtml}
-      <p>Check out the full event recap, notes, and resources on the event page:</p>
-      <p><a href="${safeEventUrl}" class="button">View Event Recap</a></p>
+      <p>${eventIntro}</p>
+      <p><a href="${eventCtaHref}" class="${eventButtonClass}">${eventCtaLabel}</a></p>
     `;
 
   return {

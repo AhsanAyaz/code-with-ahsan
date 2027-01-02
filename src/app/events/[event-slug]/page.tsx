@@ -204,7 +204,7 @@ export default async function EventDetailPage({ params }: PageProps) {
       ) : null}
 
       {hasRecapSection ? (
-        <section className="bg-base-100 page-padding pt-12">
+        <section id="recap" className="bg-base-100 page-padding pt-12">
           <div className="max-w-3xl mx-auto space-y-8">
             {safeFeedbackUrl ? (
               <div className="card bg-primary/10 border border-primary/20">
