@@ -378,7 +378,7 @@ export default function LogicBuildingPage() {
                       Bonus Stage! 🌟
                     </h2>
                     <p className="mb-4">
-                      You've completed the core set. Ready for an infinite
+                      You&apos;ve completed the core set. Ready for an infinite
                       stream of challenges?
                     </p>
                     <button
@@ -438,7 +438,7 @@ export default function LogicBuildingPage() {
                         <div className="w-10 rounded-full">
                           <img
                             alt="AI Mentor"
-                            src="/static/images/avatar.jpeg"
+                            src="/static/images/pfp.jpeg"
                           />
                         </div>
                       </div>
@@ -459,7 +459,7 @@ export default function LogicBuildingPage() {
                             <div className="w-10 rounded-full">
                               <img
                                 alt="AI Mentor"
-                                src="/static/images/avatar.jpeg"
+                                src="/static/images/pfp.jpeg"
                               />
                             </div>
                           </div>

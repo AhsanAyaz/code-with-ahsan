@@ -15,7 +15,7 @@ export default function PortfolioBio({ as = "h1" }: PortfolioBioProps) {
           {/* Avatar */}
           <div className="flex-shrink-0">
             <Image
-              src="/static/images/avatar.jpeg"
+              src="/static/images/pfp.jpeg"
               alt="Muhammad Ahsan Ayaz"
               width={200}
               height={200}
